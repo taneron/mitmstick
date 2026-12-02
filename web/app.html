@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stickmitm</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <a class="brand" href="/" title="Certificate install page" style="text-decoration:none;color:inherit">
+      <span class="logo" aria-hidden="true"></span><h1>stickmitm</h1>
+    </a>
+    <div class="pills">
+      <span class="pill" id="p-capture"><span class="d"></span><span>…</span></span>
+      <span class="pill" id="p-uplink"><span class="d"></span><span>…</span></span>
+      <span class="pill" id="p-clock" hidden><span class="d"></span><span></span></span>
+    </div>
+    <select id="session" aria-label="Session"></select>
+  </div>
+
+  <div class="control" id="control"></div>
+
+  <div class="toolbar">
+    <div class="tabs" role="tablist">
+      <button role="tab" data-tab="flows" aria-selected="true">Flows <span id="n-flows" class="muted"></span></button>
+      <button role="tab" data-tab="hosts" aria-selected="false">Hosts <span id="n-hosts" class="muted"></span></button>
+    </div>
+    <input type="search" id="filter" placeholder="Filter: host, path, status, IP…" autocomplete="off">
+    <div class="kinds" id="kinds"></div>
+    <span class="spacer"></span>
+    <a class="btn sm" id="dl-har">HAR</a>
+    <a class="btn sm" id="dl-zip">ZIP</a>
+    <button class="btn sm danger" id="del">Delete</button>
+  </div>
+
+  <div class="main">
+    <div class="list" id="list"></div>
+    <aside class="detail" id="detail"></aside>
+  </div>
+</div>
+
+<script>
+'use strict';
+const KINDS = [
+  { id: 'http', label: 'HTTP', match: k => k === 'http' },
+  { id: 'dns', label: 'DNS', match: k => k === 'dns' },
+  { id: 'tls', label: 'TLS rejected', match: k => k === 'tls-fail' || k === 'tls-noreq' },
+  { id: 'raw', label: 'Raw TCP/TLS', match: k => k === 'tcp' || k === 'tls' },
+];
+const S = {
+  status: null, skew: 0, sessions: [], sid: null, flows: new Map(), rows: new Map(), rev: 0,
+  filter: '', kinds: new Set(KINDS.map(k => k.id)), tab: 'flows', sel: null, minutes: 15, picked: new Set(),
+  maxRow: 0,
+};
+try { const k = JSON.parse(localStorage.getItem('kinds')); if (Array.isArray(k)) S.kinds = new Set(k); } catch (e) {}
+
+// ---------- helpers ----------
+const $ = id => document.getElementById(id);
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c instanceof Node ? c : String(c));
+  return e;
+}
+async function api(path, opts = {}) {
+  opts.headers = Object.assign({ 'X-Stickmitm': '1' }, opts.headers || {});
+  if (opts.json) { opts.body = JSON.stringify(opts.json); opts.headers['Content-Type'] = 'application/json'; opts.method = opts.method || 'POST'; }
+  const r = await fetch(path, opts);
+  if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
+  return r;
+}
+const getJSON = p => api(p).then(r => r.json());
+function bytes(n) {
+  if (!n) return '';
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
+  return (n / 1048576).toFixed(1) + ' MB';
+}
+const pad = n => String(n).padStart(2, '0');
+function hms(d) { d = new Date(d); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
+function sessionLabel(m) {
+  const id = m.id;
+  const d = id.slice(6, 8) + '.' + id.slice(4, 6) + '. ' + id.slice(9, 11) + ':' + id.slice(11, 13);
+  return (m.active ? '● live · ' : '') + d + ' · ' + m.flows + ' flows';
+}
+function kindGroup(k) { return (KINDS.find(x => x.match(k)) || KINDS[0]).id; }
+
+// ---------- status & control ----------
+async function refreshStatus() {
+  try {
+    const st = await getJSON('/api/status');
+    S.status = st;
+    S.skew = Date.parse(st.now) - Date.now();
+    renderPills();
+    renderControl();
+    // A capture started from another device: show it.
+    if (st.capture.active && !S.sessions.some(s => s.id === st.capture.session)) await loadSessions(st.capture.session);
+  } catch (e) { setPill('p-capture', 'bad', 'Stick unreachable'); }
+}
+function isLive(id) { const m = S.sessions.find(s => s.id === id); return m ? m.active : null; }
+function setPill(id, cls, text, title) {
+  const p = $(id); p.className = 'pill ' + cls; p.lastElementChild.textContent = text; p.title = title || ''; p.hidden = false;
+}
+function remaining() {
+  const c = S.status && S.status.capture;
+  if (!c || !c.active) return '';
+  const s = Math.max(0, Math.round((Date.parse(c.until) - (Date.now() + S.skew)) / 1000));
+  return Math.floor(s / 60) + ':' + pad(s % 60);
+}
+function renderPills() {
+  const st = S.status;
+  if (st.capture.active) setPill('p-capture', 'rec', 'Capturing · ' + remaining() + ' left');
+  else setPill('p-capture', '', 'Idle, traffic passes untouched');
+  const up = { lte: ['ok', 'Uplink: LTE'], socks: ['warn', 'Uplink: laptop over USB'], none: ['bad', 'No uplink'] }[st.uplink] || ['', st.uplink];
+  setPill('p-uplink', up[0], up[1], st.uplink === 'none' ? 'Insert a SIM, or run ./uplink.sh on a laptop connected by USB' : '');
+  if (!st.ntpSynced && Math.abs(S.skew) > 120000) setPill('p-clock', 'warn', 'Stick clock off by ' + Math.round(S.skew / 60000) + ' min');
+  else $('p-clock').hidden = true;
+}
+let controlKey = '';
+function renderControl() {
+  const st = S.status, c = $('control');
+  const key = JSON.stringify([st.capture.active, st.capture.clients, st.clients]);
+  if (key === controlKey) { const cd = c.querySelector('.countdown'); if (cd) cd.textContent = remaining(); return; }
+  controlKey = key;
+  c.replaceChildren();
+  if (st.capture.active) {
+    const who = st.capture.clients && st.capture.clients.length ? st.capture.clients.join(', ') : 'all devices on the hotspot';
+    c.append(
+      el('span', { class: 'countdown' }, remaining()),
+      el('span', {}, 'Recording ', el('b', {}, who)),
+      el('span', { class: 'spacer' }),
+      el('button', { class: 'btn', onclick: () => act('/api/capture/extend', { minutes: 15 }) }, '+15 min'),
+      el('button', { class: 'btn rec', onclick: () => act('/api/capture/stop', {}) }, 'Stop'),
+      el('p', { class: 'tip' }, 'Force-quit and reopen the app you are investigating so it opens fresh connections. Turn off mobile data on the phone so the app can\'t go around the Wi-Fi.'),
+    );
+    return;
+  }
+  const sel = el('select', { 'aria-label': 'Duration', onchange: e => S.minutes = +e.target.value },
+    [5, 15, 30, 60, 120, 240].filter(m => m <= st.maxMinutes).map(m => el('option', { value: m, selected: m === S.minutes }, m < 60 ? m + ' min' : m / 60 + ' h')));
+  const clients = el('div', { class: 'clients' }, el('span', { class: 'muted small' }, 'Devices:'));
+  if (!st.clients.length) clients.append(el('span', { class: 'small muted' }, 'none connected; all future devices will be captured'));
+  for (const cl of st.clients) {
+    const cb = el('input', { type: 'checkbox', checked: S.picked.has(cl.ip), onchange: e => { e.target.checked ? S.picked.add(cl.ip) : S.picked.delete(cl.ip); } });
+    clients.append(el('label', { title: cl.mac }, cb, cl.hostname ? cl.hostname + ' ' : '', el('span', { class: 'mono muted' }, cl.ip)));
+  }
+  c.append(
+    el('button', { class: 'btn primary', onclick: start }, 'Start capture'),
+    sel, clients,
+    el('p', { class: 'tip' }, 'Nothing is intercepted until you start. Pick devices to limit the capture (none ticked = everyone on the hotspot). It stops by itself when the time is up.'),
+  );
+}
+async function act(path, body) {
+  try { await api(path, { json: body }); } catch (e) { alert(e.message); }
+  controlKey = '';
+  await refreshStatus();
+  await loadSessions();
+}
+async function start() {
+  try {
+    const m = await (await api('/api/capture/start', { json: { minutes: S.minutes, clients: [...S.picked] } })).json();
+    controlKey = '';
+    await loadSessions(m.id);
+    await refreshStatus();
+  } catch (e) { alert(e.message); }
+}
+
+// ---------- sessions ----------
+async function loadSessions(want) {
+  S.sessions = await getJSON('/api/sessions');
+  const sel = $('session');
+  sel.replaceChildren(...S.sessions.map(m => el('option', { value: m.id }, sessionLabel(m))));
+  if (!S.sessions.length) { sel.append(el('option', { value: '' }, 'No sessions yet')); }
+  let id = want || S.sid;
+  const live = S.sessions.find(s => s.active);
+  if (!want && live && (!S.sid || !S.sessions.find(s => s.id === S.sid))) id = live.id;
+  if (!id || !S.sessions.find(s => s.id === id)) id = S.sessions[0] && S.sessions[0].id;
+  sel.value = id || '';
+  if (id !== S.sid) openSession(id);
+  updateExport();
+}
+function openSession(id) {
+  S.sid = id || null; S.flows = new Map(); S.rows = new Map(); S.rev = 0; S.sel = null;
+  $('detail').classList.remove('show');
+  renderList(true);
+  if (S.sid) pollFlows();
+  if (S.tab === 'hosts') renderHosts();
+}
+function updateExport() {
+  const ok = !!S.sid, live = ok && isLive(S.sid);
+  for (const [id, path] of [['dl-har', 'har'], ['dl-zip', 'zip']]) {
+    const a = $(id);
+    if (ok) a.href = '/api/sessions/' + S.sid + '/' + path; else a.removeAttribute('href');
+  }
+  $('del').disabled = !ok || live;
+}
+$('session').onchange = e => openSession(e.target.value);
+$('del').onclick = async () => {
+  if (!S.sid || !confirm('Delete this session and all its recorded data?')) return;
+  try { await api('/api/sessions/' + S.sid, { method: 'DELETE' }); } catch (e) { return alert(e.message); }
+  S.sid = null;
+  loadSessions();
+};
+
+// ---------- flows ----------
+let polling = false;
+async function pollFlows() {
+  if (!S.sid || polling) return;
+  polling = true;
+  const sid = S.sid;
+  try {
+    const r = await getJSON('/api/sessions/' + sid + '/flows?since=' + S.rev);
+    if (sid !== S.sid) return;
+    S.rev = r.rev;
+    if (r.flows.length > 40) { for (const f of r.flows) S.flows.set(f.id, f); renderList(); }
+    else for (const f of r.flows) { S.flows.set(f.id, f); upsertRow(f); }
+    if (r.flows.length) { updateCounts(); if (S.sel && r.flows.some(f => f.id === S.sel && f.state === 'done')) showDetail(S.sel, true); }
+    const m = S.sessions.find(s => s.id === sid);
+    if (m && m.active && !r.meta.active) loadSessions();
+  } catch (e) { /* retry next tick */ }
+  finally { polling = false; }
+}
+function updateCounts() {
+  let n = 0;
+  for (const tr of S.rows.values()) if (!tr.hidden) n++;
+  $('n-flows').textContent = S.flows.size ? (n === S.flows.size ? n : n + '/' + S.flows.size) : '';
+  if (!S.flows.size) renderList(true); else { const e = $('list').querySelector('.empty'); if (e) e.remove(); }
+}
+function badge(f) {
+  switch (f.kind) {
+    case 'http': return el('span', { class: 'badge ' + (f.method || '').toLowerCase() }, f.status === 101 ? 'WS' : f.method);
+    case 'dns': return el('span', { class: 'badge dns' }, 'DNS');
+    case 'tls-fail': return el('span', { class: 'badge fail' }, 'TLS ✗');
+    case 'tls-noreq': return el('span', { class: 'badge fail' }, 'TLS ?');
+    default: return el('span', { class: 'badge tcp' }, f.kind.toUpperCase());
+  }
+}
+function describe(f) {
+  switch (f.kind) {
+    case 'http': return f.path;
+    case 'dns': return f.error ? f.error : (f.dns ? f.dns.qtype + ' → ' + ((f.dns.answers || []).filter(a => /^A/.test(a)).map(a => a.split(' ')[1]).join(', ') || f.dns.rcode) : '');
+    case 'tls-fail': return 'rejected the certificate · ' + f.dst;
+    case 'tls-noreq': return 'handshake ok, then nothing · ' + f.dst;
+    default: return f.dst + (f.error ? ' · ' + f.error : '');
+  }
+}
+function statusCell(f) {
+  if (f.state === 'open') return el('span', { class: 'st' }, el('span', { class: 'open-dot', title: 'still open' }), f.status || '');
+  if (f.error && f.kind !== 'dns') return el('span', { class: 'st err', title: f.error }, f.status || 'err');
+  if (f.kind === 'dns') return el('span', { class: 'st' + (f.dns && f.dns.rcode !== 'Success' ? ' err' : '') }, f.dns && f.dns.rcode !== 'Success' ? f.dns.rcode : '');
+  return el('span', { class: 'st s' + String(f.status || '')[0] }, f.status || '');
+}
+function rowFor(f) {
+  return el('div', { class: 'row' + (S.sel === f.id ? ' sel' : ''), 'data-id': f.id, onclick: () => select(f.id) },
+    el('span', { class: 't' }, hms(f.start)),
+    el('span', { class: 'b' }, badge(f)),
+    statusCell(f),
+    el('span', { class: 'h', title: f.host || '' }, f.host || f.dst),
+    el('span', { class: 'p', title: describe(f) }, describe(f)),
+    el('span', { class: 'sz' }, bytes(f.resSize || f.reqSize)),
+    el('span', { class: 'ms' }, f.ms ? f.ms + ' ms' : ''),
+  );
+}
+function matches(f) {
+  if (!S.kinds.has(kindGroup(f.kind))) return false;
+  if (!S.filter) return true;
+  const hay = [f.host, f.url, f.path, f.client, f.dst, f.status, f.method, f.sni, f.dns && f.dns.answers && f.dns.answers.join(' '), f.ctype].join(' ').toLowerCase();
+  return S.filter.split(/\s+/).every(t => t.startsWith('-') ? !hay.includes(t.slice(1)) : hay.includes(t));
+}
+function upsertRow(f) {
+  const list = $('list');
+  const tr = rowFor(f);
+  tr.hidden = !matches(f);
+  const old = S.rows.get(f.id);
+  if (old) old.replaceWith(tr);
+  else if (f.id > S.maxRow) list.firstElementChild.after(tr); // newest first, right under the header
+  else {
+    let before = null;
+    for (const [id, r] of S.rows) if (id < f.id && (!before || id > +before.dataset.id)) before = r;
+    if (before) list.insertBefore(tr, before); else list.append(tr);
+  }
+  S.rows.set(f.id, tr);
+  S.maxRow = Math.max(S.maxRow, f.id);
+}
+function renderList(empty) {
+  const list = $('list');
+  list.replaceChildren(el('div', { class: 'row head' }, el('span', {}, 'Time'), el('span', {}, 'Type'), el('span', {}, 'Status'),
+    el('span', {}, 'Host'), el('span', {}, 'Path / details'), el('span', { style: 'text-align:right' }, 'Size'), el('span', { style: 'text-align:right' }, 'Dur.')));
+  S.rows = new Map();
+  S.maxRow = 0;
+  const flows = [...S.flows.values()].sort((a, b) => b.id - a.id);
+  if (flows.length) S.maxRow = flows[0].id;
+  for (const f of flows) { const tr = rowFor(f); tr.hidden = !matches(f); list.append(tr); S.rows.set(f.id, tr); }
+  if (!flows.length) {
+    const st = S.status;
+    list.append(el('div', { class: 'empty' }, !S.sid ? [el('b', {}, 'No captures yet.'), el('br'), 'Start a capture above, then use the app on the phone.']
+      : st && st.capture.active && st.capture.session === S.sid ? [el('b', {}, 'Waiting for traffic…'), el('br'), 'Open the app on the phone. Requests show up here within a second or two.']
+      : 'This session has no recorded traffic.'));
+  }
+  updateCounts();
+}
+function applyFilter() {
+  for (const [id, tr] of S.rows) tr.hidden = !matches(S.flows.get(id));
+  updateCounts();
+  if (S.tab === 'hosts') renderHosts();
+}
+let ft = 0;
+$('filter').oninput = e => { clearTimeout(ft); ft = setTimeout(() => { S.filter = e.target.value.trim().toLowerCase(); applyFilter(); }, 120); };
+function renderKinds() {
+  $('kinds').replaceChildren(...KINDS.map(k => el('button', {
+    'aria-pressed': S.kinds.has(k.id) ? 'true' : 'false',
+    onclick: () => {
+      S.kinds.has(k.id) ? S.kinds.delete(k.id) : S.kinds.add(k.id);
+      try { localStorage.setItem('kinds', JSON.stringify([...S.kinds])); } catch (e) {}
+      renderKinds(); applyFilter();
+    },
+  }, k.label)));
+}
+
+// ---------- detail ----------
+function select(id) {
+  const prev = S.rows.get(S.sel); if (prev) prev.classList.remove('sel');
+  S.sel = id;
+  const tr = S.rows.get(id); if (tr) tr.classList.add('sel');
+  showDetail(id);
+}
+function closeDetail() {
+  $('detail').classList.remove('show');
+  const tr = S.rows.get(S.sel); if (tr) tr.classList.remove('sel');
+  S.sel = null;
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDetail(); });
+
+async function showDetail(id, refresh) {
+  const box = $('detail');
+  const f = await getJSON('/api/sessions/' + S.sid + '/flows/' + id).catch(() => null);
+  if (!f || S.sel !== id) return;
+  const scroll = refresh ? box.scrollTop : 0;
+  box.replaceChildren();
+  box.classList.add('show');
+  box.append(el('header', {},
+    badge(f),
+    el('span', { class: 'u' }, f.url || f.host || f.dst),
+    f.kind === 'http' ? el('button', { class: 'btn sm', onclick: () => copyCurl(f) }, 'Copy cURL') : null,
+    el('button', { class: 'btn sm', onclick: closeDetail, 'aria-label': 'Close' }, '✕')));
+
+  if (f.note || f.error) box.append(el('section', {},
+    f.note ? el('p', { class: 'callout' }, f.note) : null,
+    f.error ? el('p', { class: 'callout err', style: f.note ? 'margin-top:8px' : '' }, f.error) : null));
+
+  const info = [
+    ['Client', f.client], ['Server', f.dst], ['Host', f.host], ['SNI', f.sni], ['ALPN', f.alpn],
+    ['Protocol', f.proto], ['Status', f.status], ['Started', new Date(f.start).toLocaleString()], ['Duration', f.ms ? f.ms + ' ms' : ''],
+    ['Sent', bytes(f.reqSize)], ['Received', bytes(f.resSize)], ['State', f.state === 'open' ? 'still open' : ''],
+  ];
+  box.append(section('Overview', kv(info)));
+
+  if (f.kind === 'dns' && f.dns) {
+    box.append(section('DNS', kv([['Query', f.host + ' ' + f.dns.qtype], ['Result', f.dns.rcode], ...(f.dns.answers || []).map((a, i) => [i ? '' : 'Answers', a])])));
+  }
+  if (f.kind === 'http') {
+    try {
+      const q = new URL(f.url).searchParams;
+      if ([...q].length) box.append(section('Query', kv([...q])));
+    } catch (e) {}
+    box.append(section('Request headers', headers(f.reqHeaders)));
+    if (f.bodies && f.bodies.req) box.append(await bodySection('Request body', f, 'req'));
+    if (f.resHeaders) box.append(section('Response headers', headers(f.resHeaders)));
+    if (f.status === 101) box.append(await wsSection(f));
+    else if (f.bodies && f.bodies.res) box.append(await bodySection('Response body', f, 'res'));
+    if (f.resTrailers) box.append(section('Trailers', headers(f.resTrailers)));
+  }
+  if (f.kind === 'tcp' || f.kind === 'tls') {
+    if (f.bodies && f.bodies.up) box.append(await bodySection('Sent by the device', f, 'up'));
+    if (f.bodies && f.bodies.down) box.append(await bodySection('Sent by the server', f, 'down'));
+  }
+  box.scrollTop = scroll;
+}
+function section(title, ...kids) { return el('section', {}, el('h3', {}, title), ...kids); }
+function kv(pairs) {
+  const dl = el('dl', { class: 'kv' });
+  for (const [k, v] of pairs) if (v !== '' && v != null) dl.append(el('dt', {}, k), el('dd', {}, String(v)));
+  return dl;
+}
+function headers(h) {
+  const pairs = [];
+  for (const k of Object.keys(h || {}).sort()) for (const v of h[k]) pairs.push([k, v]);
+  return pairs.length ? kv(pairs) : el('p', { class: 'muted small' }, 'none');
+}
+const TEXTISH = /json|text|xml|javascript|x-www-form-urlencoded|html|csv|graphql/i;
+async function bodySection(title, f, part) {
+  const ref = f.bodies[part];
+  const url = '/api/sessions/' + S.sid + '/flows/' + f.id + '/body/' + part;
+  const sec = el('section', {});
+  const view = el('div', {});
+  let r, buf;
+  try { r = await api(url); buf = new Uint8Array(await r.arrayBuffer()); }
+  catch (e) { sec.append(el('h3', {}, title), el('p', { class: 'muted' }, e.message)); return sec; }
+  const ctype = r.headers.get('X-Body-Type') || '';
+  const decErr = r.headers.get('X-Decode-Error');
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(buf.subarray(0, 4 << 20));
+  const bad = (text.match(/�/g) || []).length;
+  const looksText = TEXTISH.test(ctype) || (buf.length && bad / Math.max(1, text.length) < 0.02 && !/[\x00-\x08\x0E-\x1F]/.test(text.slice(0, 2000)));
+  let pretty = null;
+  if (looksText) {
+    try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch (e) {
+      if (/x-www-form-urlencoded/i.test(ctype)) pretty = [...new URLSearchParams(text)].map(([k, v]) => k + ' = ' + v).join('\n');
+    }
+  }
+  const isImg = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)/i.test(ctype);
+  const modes = [];
+  if (isImg) modes.push('Image');
+  if (pretty) modes.push('Pretty');
+  if (looksText) modes.push('Text');
+  modes.push('Hex');
+  let mode = modes[0];
+  const seg = el('span', { class: 'seg' });
+  function draw() {
+    seg.replaceChildren(...modes.map(m => el('button', { 'aria-pressed': m === mode ? 'true' : 'false', onclick: () => { mode = m; draw(); } }, m)));
+    if (mode === 'Image') view.replaceChildren(el('img', { class: 'body-img', alt: '', src: URL.createObjectURL(new Blob([buf], { type: ctype })) }));
+    else if (mode === 'Pretty') view.replaceChildren(el('pre', { class: 'body' }, pretty));
+    else if (mode === 'Text') view.replaceChildren(el('pre', { class: 'body' }, text));
+    else view.replaceChildren(el('pre', { class: 'body' }, hexdump(buf.subarray(0, 64 << 10)) + (buf.length > 65536 ? '\n… (first 64 KB shown)' : '')));
+  }
+  draw();
+  const meta = [ctype, bytes(ref.total)];
+  if (ref.stored < ref.total) meta.push('only the first ' + bytes(ref.stored) + ' were kept');
+  sec.append(el('h3', {}, title, seg, el('span', { class: 'spacer' }),
+    el('a', { class: 'btn sm', href: url + '?download=1' }, 'Download')),
+    el('p', { class: 'muted small', style: 'margin:0 0 6px' }, meta.filter(Boolean).join(' · ')),
+    decErr ? el('p', { class: 'callout', style: 'margin-bottom:6px' }, 'Could not fully decompress: ' + decErr) : null,
+    view);
+  return sec;
+}
+async function wsSection(f) {
+  const msgs = await getJSON('/api/sessions/' + S.sid + '/flows/' + f.id + '/ws').catch(() => []);
+  const list = el('div', { class: 'ws' });
+  for (const m of msgs || []) {
+    if (m.op === 'ping' || m.op === 'pong') continue;
+    let body = m.text != null ? m.text : (m.base64 ? '[' + m.op + ', ' + m.len + ' bytes] ' + m.base64.slice(0, 400) : '[' + m.op + ']');
+    try { if (m.text) body = JSON.stringify(JSON.parse(m.text), null, 2); } catch (e) {}
+    list.append(el('div', { class: m.dir }, (m.dir === 'up' ? '↑ ' : '↓ ') + body));
+  }
+  if (!list.children.length) list.append(el('p', { class: 'muted small' }, 'No messages recorded.'));
+  return section('WebSocket messages (↑ device, ↓ server)', list);
+}
+function hexdump(b) {
+  let out = '';
+  for (let i = 0; i < b.length; i += 16) {
+    const row = b.subarray(i, i + 16);
+    let hex = '', asc = '';
+    for (let j = 0; j < 16; j++) {
+      hex += j < row.length ? row[j].toString(16).padStart(2, '0') + ' ' : '   ';
+      if (j === 7) hex += ' ';
+      asc += j < row.length ? (row[j] >= 32 && row[j] < 127 ? String.fromCharCode(row[j]) : '.') : '';
+    }
+    out += i.toString(16).padStart(8, '0') + '  ' + hex + ' ' + asc + '\n';
+  }
+  return out || '(empty)';
+}
+async function copyCurl(f) {
+  const q = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
+  let cmd = 'curl -X ' + f.method + ' ' + q(f.url);
+  for (const [k, vv] of Object.entries(f.reqHeaders || {})) {
+    if (/^(host|content-length|connection|accept-encoding)$/i.test(k)) continue;
+    for (const v of vv) cmd += ' \\\n  -H ' + q(k + ': ' + v);
+  }
+  if (f.bodies && f.bodies.req && f.bodies.req.total < 65536) {
+    const t = await api('/api/sessions/' + S.sid + '/flows/' + f.id + '/body/req').then(r => r.text()).catch(() => '');
+    if (t) cmd += ' \\\n  --data-raw ' + q(t);
+  }
+  try { await navigator.clipboard.writeText(cmd); } catch (e) { prompt('Copy:', cmd); }
+}
+
+// ---------- hosts ----------
+async function renderHosts() {
+  if (!S.sid) { $('list').replaceChildren(el('div', { class: 'empty' }, 'No session selected.')); return; }
+  const hosts = await getJSON('/api/sessions/' + S.sid + '/hosts').catch(() => []);
+  if (S.tab !== 'hosts') return;
+  const shown = hosts.filter(h => !S.filter || (h.host + ' ' + h.ips.join(' ')).toLowerCase().includes(S.filter));
+  $('n-hosts').textContent = hosts.length || '';
+  const wrap = el('div', { class: 'hosts' }, el('div', { class: 'row head' },
+    el('span', {}, 'Host'), el('span', {}, 'Flows'), el('span', {}, 'What'), el('span', { style: 'text-align:right' }, 'Sent'),
+    el('span', { style: 'text-align:right' }, 'Received'), el('span', {}, 'TLS')));
+  for (const h of shown) {
+    const what = Object.entries(h.kinds).map(([k, n]) => n + ' ' + k).join(', ');
+    wrap.append(el('div', { class: 'row', title: h.ips.join(', '), onclick: () => { $('filter').value = h.host; S.filter = h.host.toLowerCase(); setTab('flows'); applyFilter(); } },
+      el('span', { class: 'h' }, h.host),
+      el('span', { class: 'sz' }, h.flows),
+      el('span', { class: 'p' }, what),
+      el('span', { class: 'sz' }, bytes(h.up)),
+      el('span', { class: 'sz' }, bytes(h.down)),
+      el('span', {}, h.tlsIssues ? el('span', { class: 'badge fail', title: 'Certificate rejected: pinned, or CA not trusted' }, h.tlsIssues + ' rejected') : (h.kinds.http ? el('span', { class: 'badge' }, 'decrypted') : ''))));
+  }
+  if (!shown.length) wrap.append(el('div', { class: 'empty' }, 'No hosts yet.'));
+  $('list').replaceChildren(wrap);
+}
+function setTab(t) {
+  S.tab = t;
+  for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', b.dataset.tab === t ? 'true' : 'false');
+  $('kinds').hidden = t !== 'flows';
+  closeDetail();
+  if (t === 'flows') renderList(); else renderHosts();
+}
+for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => setTab(b.dataset.tab);
+
+// ---------- boot ----------
+(async function boot() {
+  renderKinds();
+  api('/api/clock', { json: { ms: Date.now() } }).catch(() => {});
+  await refreshStatus();
+  await loadSessions();
+  setInterval(() => { if (S.tab === 'flows') pollFlows(); else if (S.sid && isLive(S.sid)) renderHosts(); }, 1500);
+  setInterval(refreshStatus, 3000);
+  setInterval(() => { if (S.status) { renderPills(); const cd = document.querySelector('.countdown'); if (cd) cd.textContent = remaining(); } }, 1000);
+})();
+</script>
+</body>
+</html>

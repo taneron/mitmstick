@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>stickmitm · install certificate</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="landing">
+<main class="narrow">
+  <header class="brand">
+    <span class="logo" aria-hidden="true"></span>
+    <div>
+      <h1>stickmitm</h1>
+      <p class="muted">Inspect what apps on this device send, over this Wi-Fi only.</p>
+    </div>
+  </header>
+
+  <section class="card trust" id="trust" data-state="checking">
+    <span class="dot"></span>
+    <div>
+      <strong class="t-checking">Checking whether this device trusts the stick…</strong>
+      <strong class="t-yes">This device trusts the stick's certificate.</strong>
+      <strong class="t-no">This device doesn't trust the stick yet.</strong>
+      <p class="muted small t-no">Install the certificate below, then reload this page.</p>
+      <p class="muted small t-yes">HTTPS from apps that use the system trust store can now be decrypted while a capture runs.</p>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>iPhone / iPad</h2>
+    <a class="btn primary" href="/ca.mobileconfig">Download profile</a>
+    <ol class="steps">
+      <li>Open this page in <b>Safari</b>, tap <i>Download profile</i>, then <i>Allow</i>.</li>
+      <li><b>Settings → Profile Downloaded → Install</b> (enter your passcode).</li>
+      <li><b>Settings → General → About → Certificate Trust Settings</b> → switch on <i>{{.CAName}}</i>.</li>
+    </ol>
+    <p class="muted small">Remove later: Settings → General → VPN &amp; Device Management → {{.CAName}} → Remove Profile.</p>
+  </section>
+
+  <section class="card">
+    <h2>Android</h2>
+    <a class="btn primary" href="/ca.crt">Download certificate</a>
+    <ol class="steps">
+      <li>Tap <i>Download certificate</i>.</li>
+      <li><b>Settings → Security &amp; privacy → More security settings → Encryption &amp; credentials → Install a certificate → CA certificate</b> → <i>Install anyway</i> → pick <code>stickmitm-ca.crt</code>.</li>
+    </ol>
+    <p class="note"><b>Heads-up:</b> since Android 7, apps ignore certificates you install yourself unless the app opts in.
+      Chrome trusts it; most apps won't. You'll still see which servers an app contacts (DNS and TLS server names),
+      but to decrypt the app itself you need a rooted phone (CA in the system store) or a debug or patched build of the app.</p>
+  </section>
+
+  <section class="card">
+    <h2>Computer</h2>
+    <a class="btn" href="/ca.pem">Download PEM</a>
+    <a class="btn" href="/ca.crt">Download DER (.crt)</a>
+    <p class="muted small">macOS: open the file, then in Keychain Access set it to <i>Always Trust</i>.</p>
+  </section>
+
+  <section class="card">
+    <h2>Check the certificate</h2>
+    <p class="small">Compare this fingerprint with the one in your settings after installing:</p>
+    <p class="mono fp">SHA-256 {{.Fingerprint}}</p>
+    <p class="muted small">{{.CAName}} · valid until {{.NotAfter}}. The private key never leaves the stick.</p>
+  </section>
+
+  <p class="center">
+    <a class="btn primary wide" href="/app">Open dashboard</a><br>
+    <a class="small muted" href="{{.HTTPSApp}}">or over HTTPS (needs the certificate)</a>
+  </p>
+  <p class="center muted small">stickmitm {{.Version}}</p>
+</main>
+<img id="probe" alt="" width="1" height="1" hidden>
+<script>
+  (function () {
+    var card = document.getElementById('trust');
+    var img = document.getElementById('probe');
+    var done = false;
+    function set(s) { if (!done) { done = true; card.dataset.state = s; } }
+    img.onload = function () { set('yes'); };
+    img.onerror = function () { set('no'); };
+    setTimeout(function () { set('no'); }, 4000);
+    img.src = {{.HTTPSCheck}} + '?t=' + Date.now();
+  })();
+</script>
+</body>
+</html>
