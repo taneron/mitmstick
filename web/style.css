@@ -78,6 +78,8 @@ h2 { font-size: 16px; margin-bottom: 10px; }
 .card .btn + .btn { margin-left: 6px; }
 .steps { padding-left: 20px; margin: 12px 0 8px; }
 .steps li { margin-bottom: 6px; }
+.steps li.must { background: color-mix(in srgb, var(--warn) 14%, transparent); border-radius: 8px; padding: 8px 10px; margin-left: -4px; }
+.hint { margin: 8px 16px 0; }
 .note { background: color-mix(in srgb, var(--warn) 12%, transparent); border-radius: 8px; padding: 10px 12px; font-size: 13px; margin: 10px 0 0; }
 .fp { word-break: break-all; background: var(--code); padding: 8px 10px; border-radius: 6px; }
 .trust { display: flex; gap: 12px; align-items: flex-start; }

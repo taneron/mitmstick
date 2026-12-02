@@ -52,9 +52,12 @@ ssh user@192.168.5.1 'sudo bash -s' < scripts/selftest.sh
 
 1. Join the stick's Wi-Fi with the phone and **turn off mobile data**, so the app can't go around the Wi-Fi.
 2. Open `http://192.168.4.1/` and install the certificate:
-   - **iPhone**: download the profile in Safari, go to Settings → *Profile Downloaded* → Install, then
-     Settings → General → About → *Certificate Trust Settings*, switch it on.
+   - **iPhone**: download the profile in Safari, then Settings → *Profile Downloaded* → Install
+     ("Not signed" is expected). **Then switch on full trust, or nothing gets decrypted:**
+     Settings → General → About → *Certificate Trust Settings* (at the very bottom) → switch on the stickmitm CA.
+     Installing the profile alone does **not** make iOS trust it for HTTPS.
    - **Android**: download the `.crt` file, then Settings → Security → Encryption & credentials → Install a certificate → CA certificate.
+   - Reload `http://192.168.4.1/`: the dot turns green once the device trusts the certificate.
 3. Open `http://192.168.4.1/app` (any user name plus the password), pick a duration and optionally the phone, then *Start capture*.
 4. Force-quit and reopen the app. Requests appear within a second or two.
 5. *Stop* (or let the timer run out). Sessions stay on the stick until you delete them. Export them as HAR
@@ -80,6 +83,17 @@ To decrypt an Android app you need a rooted phone (CA in the system store) or a 
 
 The *Hosts* tab is the quickest overview for a suspicious app: every domain it talked to, how much it
 sent, and which domains refused the certificate.
+
+### Nothing decrypts, apps have no internet during a capture
+
+Almost always the certificate isn't trusted yet. Every app shows `TLS ✗` rows, and the install page doesn't turn green.
+
+- **iPhone**: Settings → General → VPN & Device Management should list the stickmitm profile. If it does, the switch in
+  Settings → General → About → **Certificate Trust Settings** is still off. If it doesn't, the downloaded profile
+  wasn't installed in time (iOS discards it after a few minutes): download it again and install it right away.
+- **Safari works but apps don't**: you probably tapped through Safari's "not private" warning. That only unlocks that
+  one website in Safari.
+- **Only some hosts fail** (Apple services like iCloud, App Store and push always do): those apps pin their certificates.
 
 ## No SIM? Use the laptop as uplink
 

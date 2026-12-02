@@ -23,6 +23,8 @@
       <strong class="t-yes">This device trusts the stick's certificate.</strong>
       <strong class="t-no">This device doesn't trust the stick yet.</strong>
       <p class="muted small t-no">Install the certificate below, then reload this page.</p>
+      <p class="small t-no"><b>iPhone with the profile already installed?</b> Then the trust switch is still off:
+        Settings → General → About → Certificate Trust Settings (step 3 below).</p>
       <p class="muted small t-yes">HTTPS from apps that use the system trust store can now be decrypted while a capture runs.</p>
     </div>
   </section>
@@ -32,9 +34,13 @@
     <a class="btn primary" href="/ca.mobileconfig">Download profile</a>
     <ol class="steps">
       <li>Open this page in <b>Safari</b>, tap <i>Download profile</i>, then <i>Allow</i>.</li>
-      <li><b>Settings → Profile Downloaded → Install</b> (enter your passcode).</li>
-      <li><b>Settings → General → About → Certificate Trust Settings</b> → switch on <i>{{.CAName}}</i>.</li>
+      <li><b>Settings → Profile Downloaded → Install</b> (enter your passcode). It says <i>Not signed</i>: that's expected.</li>
+      <li class="must"><b>Don't skip this one.</b> Installing the profile is not enough: iOS only trusts the certificate
+        for HTTPS after you switch it on. <b>Settings → General → About</b>, scroll to the bottom →
+        <b>Certificate Trust Settings</b> → switch on <i>{{.CAName}}</i> → <i>Continue</i>.
+        <span class="muted">(German: Einstellungen → Allgemein → Info → Zertifikatsvertrauenseinstellungen)</span></li>
     </ol>
+    <p class="muted small">Don't tap through Safari's "This connection is not private" warning: that unlocks one website in Safari only, and apps still fail.</p>
     <p class="muted small">Remove later: Settings → General → VPN &amp; Device Management → {{.CAName}} → Remove Profile.</p>
   </section>
 

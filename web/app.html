@@ -35,6 +35,7 @@
     <button class="btn sm danger" id="del">Delete</button>
   </div>
 
+  <p class="callout hint" id="hint" hidden></p>
   <div class="main">
     <div class="list" id="list"></div>
     <aside class="detail" id="detail"></aside>
@@ -243,6 +244,22 @@ function updateCounts() {
   for (const tr of S.rows.values()) if (!tr.hidden) n++;
   $('n-flows').textContent = S.flows.size ? (n === S.flows.size ? n : n + '/' + S.flows.size) : '';
   if (S.flows.size) { const e = $('list').querySelector('.empty'); if (e) e.remove(); }
+  trustHint();
+}
+// Many refused handshakes and nothing decrypted almost always means the phone doesn't
+// trust the CA yet (on iOS: the Certificate Trust Settings switch is off), not pinning.
+function trustHint() {
+  let refused = 0, decrypted = 0;
+  for (const f of S.flows.values()) {
+    if (f.kind === 'tls-fail') refused++;
+    else if (f.kind === 'http' && f.url && f.url.startsWith('https:') && !f.error) decrypted++;
+  }
+  const h = $('hint');
+  h.hidden = !(refused >= 3 && decrypted === 0);
+  if (!h.hidden) h.replaceChildren(
+    el('b', {}, refused + ' HTTPS connections refused the stick\'s certificate and none were decrypted. '),
+    'The phone probably doesn\'t trust it yet. On iPhone: Settings → General → About → Certificate Trust Settings → switch on the stickmitm CA (installing the profile alone is not enough). ',
+    'Android apps ignore user certificates, see the ', el('a', { href: '/' }, 'install page'), '.');
 }
 function badge(f) {
   switch (f.kind) {

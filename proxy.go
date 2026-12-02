@@ -345,9 +345,9 @@ func (p *Proxy) recordTLSFail(meta *connMeta, err error) {
 	switch {
 	case strings.Contains(msg, "unknown certificate") || strings.Contains(msg, "bad certificate") ||
 		strings.Contains(msg, "certificate unknown") || strings.Contains(msg, "unknown ca"):
-		f.Note = "The app rejected the stick's certificate: the CA isn't trusted on this device, or the app pins its certificates."
+		f.Note = "The app rejected the stick's certificate: the CA isn't trusted on this device (on iPhone, check that it's switched on in Settings → General → About → Certificate Trust Settings), or the app pins its certificates."
 	case errors.Is(err, io.EOF) || strings.Contains(msg, "reset") || strings.Contains(msg, "closed"):
-		f.Note = "The app hung up during the handshake. Usually certificate pinning (or the CA isn't trusted)."
+		f.Note = "The app hung up during the handshake: certificate pinning, or the CA isn't trusted (on iPhone, check Settings → General → About → Certificate Trust Settings). If every host does this, it's the trust setting."
 	case strings.Contains(msg, "first record does not look like"):
 		f.Note = "Not TLS after all."
 	}
