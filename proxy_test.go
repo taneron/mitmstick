@@ -333,3 +333,219 @@ func TestMobileConfigAndLeaf(t *testing.T) {
 		}
 	}
 }
+
+func TestLeafCacheRenewsNotYetValidCert(t *testing.T) {
+	ca, err := loadOrCreateCA(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c1, _ := ca.Leaf("a.example")
+	c1.Leaf.NotBefore = time.Now().Add(48 * time.Hour) // minted while the clock was ahead
+	c2, _ := ca.Leaf("a.example")
+	if c2 == c1 {
+		t.Fatal("served a cached certificate that isn't valid yet")
+	}
+	if c3, _ := ca.Leaf("a.example"); c3 != c2 {
+		t.Error("valid certificate was not cached")
+	}
+}
+
+// tlsUpstream starts a TLS server with a certificate for name, signed by its own CA,
+// and tells the proxy to trust that CA upstream.
+func (h *harness) tlsUpstream(name string, serve func(net.Listener)) net.Listener {
+	h.t.Helper()
+	upCA, err := loadOrCreateCA(h.t.TempDir())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	leaf, err := upCA.Leaf(name)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{*leaf}})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { l.Close() })
+	pool := x509.NewCertPool()
+	pool.AddCert(upCA.Cert)
+	h.proxy.setUpstreamTLS(&tls.Config{RootCAs: pool})
+	go serve(l)
+	return l
+}
+
+func echoOnce(l net.Listener) {
+	c, err := l.Accept()
+	if err != nil {
+		return
+	}
+	io.Copy(c, c)
+	c.Close()
+}
+
+// Raw TLS without SNI: the device checked our certificate against the IP it dialed,
+// so the server's certificate must be valid for that IP too.
+func TestRawTLSWithoutSNIChecksUpstreamIP(t *testing.T) {
+	for _, tc := range []struct {
+		certFor string
+		ok      bool
+	}{{"127.0.0.1", true}, {"forged.example", false}} {
+		t.Run(tc.certFor, func(t *testing.T) {
+			h := newHarness(t)
+			l := h.tlsUpstream(tc.certFor, echoOnce)
+			h.setDst(netip.MustParseAddrPort(l.Addr().String()))
+			// An IP as ServerName: Go sends no SNI but verifies our certificate for the IP.
+			conn, err := tls.Dial("tcp", h.addr, &tls.Config{ServerName: "127.0.0.1", RootCAs: h.caPool, NextProtos: []string{"x-custom"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			io.WriteString(conn, "ping")
+			buf := make([]byte, 4)
+			_, err = io.ReadFull(conn, buf)
+			conn.Close()
+			if tc.ok && (err != nil || string(buf) != "ping") {
+				t.Fatalf("echo through a verified upstream = %q, %v", buf, err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("relayed to a server whose certificate doesn't match the IP")
+			}
+			f := h.waitFlow(func(f *Flow) bool { return f.Kind == "tls" })
+			if tc.ok != (f.Error == "") {
+				t.Errorf("flow error = %q", f.Error)
+			}
+		})
+	}
+}
+
+// Plain HTTP with the same Host header to two servers must not share a pooled
+// upstream connection; the same goes for HTTPS with the same SNI.
+func TestUpstreamPoolKeyedByDestination(t *testing.T) {
+	h := newHarness(t)
+	named := func(name string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, name) })
+	}
+	get := func(url string) string {
+		t.Helper()
+		c := h.client(true)
+		defer c.CloseIdleConnections()
+		resp, err := c.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+
+	a, b := httptest.NewServer(named("A")), httptest.NewServer(named("B"))
+	defer a.Close()
+	defer b.Close()
+	h.target(a)
+	if got := get("http://same.example/"); got != "A" {
+		t.Fatalf("first server = %q", got)
+	}
+	h.target(b)
+	if got := get("http://same.example/"); got != "B" {
+		t.Fatalf("second server = %q: reused a connection to the other server", got)
+	}
+
+	for _, name := range []string{"A", "B"} {
+		l := h.tlsUpstream("same.example", func(l net.Listener) { http.Serve(l, named("TLS "+name)) })
+		h.setDst(netip.MustParseAddrPort(l.Addr().String()))
+		if got := get("https://same.example/"); got != "TLS "+name {
+			t.Fatalf("HTTPS server %s answered %q", name, got)
+		}
+	}
+}
+
+// A WebSocket over TLS must reach the upstream over HTTP/1.1 even when the server
+// also speaks HTTP/2.
+func TestWebSocketOverTLS(t *testing.T) {
+	h := newHarness(t)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(upstreamHandler))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+	h.target(srv)
+
+	conn, err := tls.Dial("tcp", h.addr, &tls.Config{ServerName: "example.com", RootCAs: h.caPool, NextProtos: []string{"http/1.1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	io.WriteString(conn, "GET /ws HTTP/1.1\r\nHost: example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil || resp.StatusCode != 101 {
+		t.Fatalf("upgrade: %v %v", resp, err)
+	}
+	frame := []byte{0x81, 0x82, 0, 0, 0, 0, 'h', 'i'}
+	conn.Write(frame)
+	reply := make([]byte, 4)
+	if _, err := io.ReadFull(br, reply); err != nil || string(reply[2:]) != "hi" {
+		t.Fatalf("ws echo = %q %v", reply, err)
+	}
+	conn.Close()
+	f := h.waitFlow(func(f *Flow) bool { return f.Status == 101 })
+	if f.Note != "WebSocket" || f.Bodies["order"] == nil {
+		t.Errorf("flow = %+v", *f)
+	}
+}
+
+func TestStopDoesNotRecordFalseRejections(t *testing.T) {
+	h := newHarness(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(upstreamHandler))
+	defer srv.Close()
+	h.target(srv)
+	dial := func() net.Conn {
+		t.Helper()
+		c, err := tls.Dial("tcp", h.addr, &tls.Config{ServerName: "idle.example", RootCAs: h.caPool, NextProtos: []string{"http/1.1"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	// Control: an app that hangs up after the handshake is recorded.
+	dial().Close()
+	h.waitFlow(func(f *Flow) bool { return f.Kind == "tls-noreq" })
+
+	sess := h.capture.Current()
+	before := len(sess.All())
+	idle := dial()
+	defer idle.Close()
+	time.Sleep(100 * time.Millisecond) // handed to the HTTP server, waiting for a request
+	h.capture.Stop("test")
+	time.Sleep(200 * time.Millisecond)
+	if n := len(sess.All()); n != before {
+		for _, f := range sess.All()[before:] {
+			t.Errorf("recorded after Stop cut the connection: %s %s", f.Kind, f.Note)
+		}
+	}
+}
+
+// When the client side can't be hijacked (HTTP/2) the upgrade fails; the flow must
+// still end instead of staying open forever.
+func TestFailedUpgradeEndsFlow(t *testing.T) {
+	h := newHarness(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, brw, _ := w.(http.Hijacker).Hijack()
+		defer c.Close()
+		brw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: foo\r\n\r\n")
+		brw.Flush()
+		time.Sleep(100 * time.Millisecond)
+	}))
+	defer srv.Close()
+	h.target(srv)
+	resp, err := h.client(true).Get("https://example.com/switch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.ProtoMajor != 2 || resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("client got %s %d", resp.Proto, resp.StatusCode)
+	}
+	f := h.waitFlow(func(f *Flow) bool { return f.Path == "/switch" })
+	if !strings.HasPrefix(f.Error, "upgrade:") {
+		t.Errorf("flow error = %q", f.Error)
+	}
+}

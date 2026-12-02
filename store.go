@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"regexp"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -67,6 +70,7 @@ func (f Flow) summary() Flow {
 
 type SessionMeta struct {
 	ID      string    `json:"id"`
+	Seq     int64     `json:"seq,omitempty"` // creation order; unlike ID and times it survives clock jumps
 	Started time.Time `json:"started"`
 	Ended   time.Time `json:"ended,omitzero"`
 	Until   time.Time `json:"until,omitzero"`
@@ -86,6 +90,14 @@ type Session struct {
 	nextID  int64
 	dropped int
 	jsonl   *os.File
+	// finished is set once a recorded session is closed; flows that complete later are
+	// still appended to flows.jsonl.
+	finished bool
+	// offsets is set for sessions loaded from disk: flows holds summaries only, and the
+	// full flow is read from flows.jsonl at this offset when needed.
+	offsets map[int64]int64
+
+	noBodies atomic.Bool // disk is low: count body bytes but store no more of them
 }
 
 const maxFlowsPerSession = 50000
@@ -108,7 +120,14 @@ func (s *Session) NewID() int64 {
 // Put publishes a snapshot of f. When f.State is "done" it is also appended to flows.jsonl.
 func (s *Session) Put(f Flow) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	added, late := s.putLocked(f)
+	s.mu.Unlock()
+	if added && late {
+		s.writeMeta() // keep the flow count in meta.json in step with flows.jsonl
+	}
+}
+
+func (s *Session) putLocked(f Flow) (added, late bool) {
 	s.rev++
 	f.Rev = s.rev
 	if f.State == "" {
@@ -119,15 +138,33 @@ func (s *Session) Put(f Flow) {
 	} else {
 		if len(s.flows) >= maxFlowsPerSession {
 			s.dropped++
-			return
+			return false, false
 		}
 		s.pos[f.ID] = len(s.flows)
 		s.flows = append(s.flows, &f)
+		added = true
 	}
-	if f.State == "done" && s.jsonl != nil {
-		if b, err := json.Marshal(&f); err == nil {
-			s.jsonl.Write(append(b, '\n'))
+	if f.State != "done" {
+		return added, false
+	}
+	switch {
+	case s.jsonl != nil:
+		appendFlow(s.jsonl, &f)
+	case s.finished:
+		// Finished after the capture stopped (slow upstream): append it anyway, so the
+		// final state survives a restart. On load the last line for an ID wins.
+		if fh, err := os.OpenFile(filepath.Join(s.dir, "flows.jsonl"), os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+			appendFlow(fh, &f)
+			fh.Close()
 		}
+		return added, true
+	}
+	return added, false
+}
+
+func appendFlow(w io.Writer, f *Flow) {
+	if b, err := json.Marshal(f); err == nil {
+		w.Write(append(b, '\n'))
 	}
 }
 
@@ -150,18 +187,64 @@ func (s *Session) All() []*Flow {
 	return append([]*Flow(nil), s.flows...)
 }
 
+// Get returns the full flow (with headers).
 func (s *Session) Get(id int64) *Flow {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	var f *Flow
 	if i, ok := s.pos[id]; ok {
-		return s.flows[i]
+		f = s.flows[i]
 	}
-	return nil
+	off, onDisk := s.offsets[id]
+	s.mu.Unlock()
+	if f == nil || !onDisk {
+		return f
+	}
+	fh, err := os.Open(filepath.Join(s.dir, "flows.jsonl"))
+	if err != nil {
+		return f
+	}
+	defer fh.Close()
+	return fullFlow(fh, off, f)
+}
+
+// FullFlows returns a function that turns a summary from All into the full flow,
+// reading flows.jsonl through one file handle. Call done when finished.
+func (s *Session) FullFlows() (full func(*Flow) *Flow, done func()) {
+	s.mu.Lock()
+	offsets := s.offsets // never modified after loading
+	s.mu.Unlock()
+	if offsets == nil {
+		return func(f *Flow) *Flow { return f }, func() {}
+	}
+	fh, err := os.Open(filepath.Join(s.dir, "flows.jsonl"))
+	if err != nil {
+		return func(f *Flow) *Flow { return f }, func() {}
+	}
+	return func(f *Flow) *Flow {
+		if off, ok := offsets[f.ID]; ok {
+			return fullFlow(fh, off, f)
+		}
+		return f
+	}, func() { fh.Close() }
+}
+
+// fullFlow reads the flows.jsonl line at off; on any problem it returns the summary.
+func fullFlow(fh *os.File, off int64, summary *Flow) *Flow {
+	line, err := bufio.NewReader(io.NewSectionReader(fh, off, 1<<62)).ReadBytes('\n')
+	if err != nil && err != io.EOF {
+		return summary
+	}
+	var f Flow
+	if json.Unmarshal(line, &f) != nil || f.ID != summary.ID {
+		return summary
+	}
+	f.Rev = summary.Rev
+	return &f
 }
 
 func (s *Session) Body(id int64, part string, limit int64) *BodyFile {
 	name := fmt.Sprintf("%d.%s", id, part)
-	return &BodyFile{path: filepath.Join(s.dir, "bodies", name), name: name, limit: limit}
+	return &BodyFile{path: filepath.Join(s.dir, "bodies", name), name: name, limit: limit, stop: &s.noBodies}
 }
 
 func (s *Session) BodyPath(ref *BodyRef) string {
@@ -179,6 +262,7 @@ func (s *Session) writeMeta() {
 type BodyFile struct {
 	path, name string
 	limit      int64
+	stop       *atomic.Bool // when set, store nothing more (low disk)
 
 	mu     sync.Mutex
 	f      *os.File
@@ -191,7 +275,7 @@ func (b *BodyFile) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.total += int64(len(p))
-	if b.closed || b.stored >= b.limit || len(p) == 0 {
+	if b.closed || b.stored >= b.limit || len(p) == 0 || (b.stop != nil && b.stop.Load()) {
 		return len(p), nil
 	}
 	if b.f == nil {
@@ -245,17 +329,21 @@ type Store struct {
 	mu     sync.Mutex
 	active *Session
 	cached *Session // last opened finished session
+	seq    int64    // highest SessionMeta.Seq handed out
 }
 
-var sessionIDRe = regexp.MustCompile(`^\d{8}-\d{6}$`)
+// Session IDs are the start time; a suffix keeps them unique when two captures start
+// in the same second or the clock was set back.
+var sessionIDRe = regexp.MustCompile(`^\d{8}-\d{6}(-\d{1,4})?$`)
 
 func newStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Join(dir, "sessions"), 0o700); err != nil {
 		return nil, err
 	}
 	st := &Store{dir: dir}
-	// Sessions left "active" by a crash are closed now.
 	for _, m := range st.List() {
+		st.seq = max(st.seq, m.Seq)
+		// Sessions left "active" by a crash are closed now.
 		if m.Active {
 			if s, err := st.Open(m.ID); err == nil {
 				s.mu.Lock()
@@ -273,17 +361,35 @@ func newStore(dir string) (*Store, error) {
 
 func (st *Store) Create(until time.Time, clients []string) (*Session, error) {
 	now := time.Now()
-	id := now.Format("20060102-150405")
-	dir := filepath.Join(st.dir, "sessions", id)
-	if err := os.MkdirAll(filepath.Join(dir, "bodies"), 0o700); err != nil {
+	base := now.Format("20060102-150405")
+	var id, dir string
+	for n := 1; ; n++ {
+		id = base
+		if n > 1 {
+			id = fmt.Sprintf("%s-%d", base, n)
+		}
+		dir = filepath.Join(st.dir, "sessions", id)
+		err := os.Mkdir(dir, 0o700)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrExist) || n >= 9999 {
+			return nil, err
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "bodies"), 0o700); err != nil {
 		return nil, err
 	}
 	f, err := os.OpenFile(filepath.Join(dir, "flows.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, err
 	}
+	st.mu.Lock()
+	st.seq++
+	seq := st.seq
+	st.mu.Unlock()
 	s := &Session{dir: dir, pos: map[int64]int{}, jsonl: f,
-		meta: SessionMeta{ID: id, Started: now, Until: until, Clients: clients, Active: true}}
+		meta: SessionMeta{ID: id, Seq: seq, Started: now, Until: until, Clients: clients, Active: true}}
 	s.writeMeta()
 	st.mu.Lock()
 	st.active = s
@@ -296,10 +402,17 @@ func (st *Store) Finish(s *Session) {
 	s.meta.Active = false
 	s.meta.Ended = time.Now()
 	if s.jsonl != nil {
+		// Flows still open at the end are kept as they were last seen. If they finish
+		// later, Put appends the final state.
+		for _, f := range s.flows {
+			if f.State != "done" {
+				appendFlow(s.jsonl, f)
+			}
+		}
 		s.jsonl.Close()
 		s.jsonl = nil
+		s.finished = true
 	}
-	// Flows still open at the end are kept as they were last seen.
 	s.mu.Unlock()
 	s.writeMeta()
 	st.mu.Lock()
@@ -331,25 +444,58 @@ func (st *Store) List() []SessionMeta {
 		}
 		out = append(out, m)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	// Newest first. Seq orders sessions correctly even after the clock jumped; older
+	// sessions without one sort after, by ID.
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Seq != out[j].Seq {
+			return out[i].Seq > out[j].Seq
+		}
+		return out[i].ID > out[j].ID
+	})
 	return out
 }
 
-// Open returns the active session or loads a finished one from disk.
+// Open returns the active session or loads a finished one from disk. Loading runs
+// without the store lock, so a big session doesn't hold up List, Finish or Stop.
 func (st *Store) Open(id string) (*Session, error) {
 	if !sessionIDRe.MatchString(id) {
 		return nil, errors.New("bad session id")
 	}
+	if s := st.opened(id); s != nil {
+		return s, nil
+	}
+	s, err := loadSession(filepath.Join(st.dir, "sessions", id))
+	if err != nil {
+		return nil, err
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.cached != nil && st.cached.meta.ID == id {
+		return st.cached, nil // loaded by someone else meanwhile
+	}
+	if _, err := os.Stat(s.dir); err != nil {
+		return nil, err // deleted while loading
+	}
+	st.cached = s
+	return s, nil
+}
+
+func (st *Store) opened(id string) *Session {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.active != nil && st.active.meta.ID == id {
-		return st.active, nil
+		return st.active
 	}
 	if st.cached != nil && st.cached.meta.ID == id {
-		return st.cached, nil
+		return st.cached
 	}
-	dir := filepath.Join(st.dir, "sessions", id)
-	s := &Session{dir: dir, pos: map[int64]int{}}
+	return nil
+}
+
+// loadSession reads a finished session. Only flow summaries stay in memory; Get reads
+// headers back from flows.jsonl.
+func loadSession(dir string) (*Session, error) {
+	s := &Session{dir: dir, pos: map[int64]int{}, offsets: map[int64]int64{}}
 	b, err := os.ReadFile(filepath.Join(dir, "meta.json"))
 	if err != nil {
 		return nil, err
@@ -360,14 +506,18 @@ func (st *Store) Open(id string) (*Session, error) {
 	if f, err := os.Open(filepath.Join(dir, "flows.jsonl")); err == nil {
 		sc := bufio.NewScanner(f)
 		sc.Buffer(make([]byte, 64<<10), 16<<20)
+		var off int64
 		for sc.Scan() {
+			line := sc.Bytes()
 			var fl Flow
-			if json.Unmarshal(sc.Bytes(), &fl) == nil {
-				s.Put(fl)
-				if fl.ID > s.nextID {
-					s.nextID = fl.ID
+			if json.Unmarshal(line, &fl) == nil {
+				s.putLocked(fl.summary())
+				if _, kept := s.pos[fl.ID]; kept {
+					s.offsets[fl.ID] = off // the last line for an ID is its final state
 				}
+				s.nextID = max(s.nextID, fl.ID)
 			}
+			off += int64(len(line)) + 1
 		}
 		f.Close()
 	}
@@ -375,7 +525,6 @@ func (st *Store) Open(id string) (*Session, error) {
 	for i, f := range s.flows {
 		s.pos[f.ID] = i
 	}
-	st.cached = s
 	return s, nil
 }
 

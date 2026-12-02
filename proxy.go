@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/tls"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +13,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,13 +34,22 @@ type Proxy struct {
 	origDst func(net.Conn) (netip.AddrPort, error)
 	self    netip.AddrPort // our own listener, to refuse loops
 
-	upstreamTLS *tls.Config // nil = system roots; tests override
+	upstreamTLS *tls.Config // only RootCAs is used; nil = system roots; tests override
 	transport   *http.Transport
 	srv         *http.Server
 	httpConns   *chanListener
 }
 
 type ctxKey struct{}
+
+// upstreamKey carries where an HTTPS request really goes to the TLS dialer.
+type upstreamKey struct{}
+
+type upstreamTarget struct {
+	addr       string // the app's original destination
+	serverName string // SNI and name the upstream certificate is checked against
+	h1Only     bool   // upgrade requests must not negotiate HTTP/2
+}
 
 type connMeta struct {
 	sess       *Session
@@ -93,20 +103,18 @@ func metaOf(c net.Conn) *connMeta {
 func newProxy(cfg Config, ca *CA, up *Upstream, capture *Capture, names *NameCache) *Proxy {
 	p := &Proxy{cfg: cfg, ca: ca, up: up, capture: capture, names: names, origDst: originalDst}
 	p.httpConns = newChanListener()
+	// Connections are pooled by URL host. ServeHTTP sets it to the real destination
+	// (plain HTTP) or to a key made of destination and server name (HTTPS), so requests
+	// with the same Host header never share a connection to the wrong server.
 	p.transport = &http.Transport{
-		Proxy: nil,
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			if m, ok := ctx.Value(ctxKey{}).(*connMeta); ok {
-				addr = m.dst.String() // go where the app was going, not where DNS says
-			}
-			return p.up.DialContext(ctx, network, addr)
-		},
+		Proxy:                 nil,
+		DialContext:           p.up.DialContext, // plain HTTP: addr is the app's destination
+		DialTLSContext:        p.dialUpstreamTLS,
 		ForceAttemptHTTP2:     true,
 		DisableCompression:    true,
 		MaxIdleConns:          64,
 		MaxIdleConnsPerHost:   4,
 		IdleConnTimeout:       60 * time.Second,
-		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: time.Second,
 	}
 	p.srv = &http.Server{
@@ -128,9 +136,47 @@ func newProxy(cfg Config, ca *CA, up *Upstream, capture *Capture, names *NameCac
 	return p
 }
 
-func (p *Proxy) setUpstreamTLS(cfg *tls.Config) {
-	p.upstreamTLS = cfg
-	p.transport.TLSClientConfig = cfg.Clone()
+func (p *Proxy) setUpstreamTLS(cfg *tls.Config) { p.upstreamTLS = cfg }
+
+func (p *Proxy) upstreamRoots() *tls.Config {
+	cfg := &tls.Config{}
+	if p.upstreamTLS != nil {
+		cfg.RootCAs = p.upstreamTLS.RootCAs
+	}
+	return cfg
+}
+
+// dialUpstreamTLS opens the HTTPS connection to the server for the transport. The
+// target comes from the request context; addr is only the pool key.
+func (p *Proxy) dialUpstreamTLS(ctx context.Context, network, _ string) (net.Conn, error) {
+	t, ok := ctx.Value(upstreamKey{}).(upstreamTarget)
+	if !ok {
+		return nil, errors.New("no upstream target")
+	}
+	c, err := p.up.DialContext(ctx, network, t.addr)
+	if err != nil {
+		return nil, err
+	}
+	cfg := p.upstreamRoots()
+	cfg.ServerName = t.serverName
+	cfg.NextProtos = []string{"h2", "http/1.1"}
+	if t.h1Only {
+		cfg.NextProtos = []string{"http/1.1"}
+	}
+	tc := tls.Client(c, cfg)
+	hctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if err := tc.HandshakeContext(hctx); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return tc, nil
+}
+
+// poolKey is the transport's URL host for an HTTPS request: one pool per destination
+// and server name. The dialer ignores it and takes the target from the context.
+func poolKey(dst netip.AddrPort, serverName string) string {
+	return net.JoinHostPort(hex.EncodeToString(dst.Addr().AsSlice())+"--"+serverName, fmt.Sprint(dst.Port()))
 }
 
 func (p *Proxy) Serve(l net.Listener) error {
@@ -149,15 +195,18 @@ func (p *Proxy) Serve(l net.Listener) error {
 }
 
 func (p *Proxy) handle(c net.Conn) {
-	sess := p.capture.Current()
 	dst, err := p.origDst(c)
-	if sess == nil || err != nil || dst == p.self || !dst.IsValid() {
+	if err != nil || dst == p.self || !dst.IsValid() {
+		c.Close()
+		return
+	}
+	sess, untrack := p.capture.Track(c)
+	if sess == nil {
 		c.Close()
 		return
 	}
 	client, _ := netip.ParseAddrPort(c.RemoteAddr().String())
-	meta := &connMeta{sess: sess, client: client, dst: dst, start: time.Now()}
-	meta.untrack = p.capture.Track(c)
+	meta := &connMeta{sess: sess, client: client, dst: dst, start: time.Now(), untrack: untrack}
 
 	br := bufio.NewReaderSize(c, 8192)
 	mc := &metaConn{Conn: c, r: br, meta: meta}
@@ -280,7 +329,14 @@ func (p *Proxy) baseFlow(meta *connMeta, kind string) Flow {
 	return f
 }
 
+// cutByStop reports whether the capture that owned this connection has ended. Stop
+// closes its connections, and that must not look like the app hanging up.
+func (p *Proxy) cutByStop(meta *connMeta) bool { return p.capture.Current() != meta.sess }
+
 func (p *Proxy) recordTLSFail(meta *connMeta, err error) {
+	if p.cutByStop(meta) {
+		return
+	}
 	f := p.baseFlow(meta, "tls-fail")
 	f.State = "done"
 	f.Ms = time.Since(meta.start).Milliseconds()
@@ -299,6 +355,9 @@ func (p *Proxy) recordTLSFail(meta *connMeta, err error) {
 }
 
 func (p *Proxy) recordNoRequest(meta *connMeta) {
+	if p.cutByStop(meta) {
+		return
+	}
 	f := p.baseFlow(meta, "tls-noreq")
 	f.State = "done"
 	f.Ms = time.Since(meta.start).Milliseconds()
@@ -328,14 +387,6 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if host == "" {
 		host = meta.dst.String()
 	}
-	// The transport pools and sets SNI by URL host; use the client's SNI for that.
-	urlHost := host
-	if meta.sni != "" {
-		urlHost = meta.sni
-		if port := meta.dst.Port(); !(scheme == "https" && port == 443) && !(scheme == "http" && port == 80) {
-			urlHost = net.JoinHostPort(meta.sni, strconv.Itoa(int(port)))
-		}
-	}
 
 	f := p.baseFlow(meta, "http")
 	f.Start = start
@@ -350,12 +401,21 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	reqBody := sess.Body(f.ID, "req", p.cfg.BodyLimit)
-	out := r.Clone(r.Context())
+	isWS := isWebSocket(r.Header)
+	// Go where the app was going, not where DNS says. Upstream TLS uses the client's
+	// SNI (or the Host name if it sent none).
+	target := upstreamTarget{addr: meta.dst.String(), serverName: meta.sni, h1Only: isWS}
+	if target.serverName == "" {
+		target.serverName = hostOnly(host)
+	}
+	out := r.Clone(context.WithValue(r.Context(), upstreamKey{}, target))
 	out.RequestURI = ""
 	out.URL.Scheme = scheme
-	out.URL.Host = urlHost
+	out.URL.Host = meta.dst.String()
+	if meta.tls {
+		out.URL.Host = poolKey(meta.dst, target.serverName)
+	}
 	out.Host = host
-	isWS := isWebSocket(r.Header)
 	removeHopHeaders(out.Header, isWS)
 	if isWS {
 		out.Header.Del("Sec-Websocket-Extensions") // no permessage-deflate, so frames stay readable
@@ -423,14 +483,24 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // upgrade handles 101 Switching Protocols (WebSockets): hijack the client side and
 // splice it to the upstream connection, recording both directions.
 func (p *Proxy) upgrade(w http.ResponseWriter, sess *Session, resp *http.Response, f Flow, reqBody *BodyFile) {
+	fail := func(msg string) {
+		f.Error = "upgrade: " + msg
+		f.State = "done"
+		f.Ms = time.Since(f.Start).Milliseconds()
+		f.ReqSize = reqBody.Total()
+		f.Bodies = bodies("req", reqBody.Ref())
+		sess.Put(f)
+	}
 	upConn, ok := resp.Body.(io.ReadWriteCloser)
 	hj, ok2 := w.(http.Hijacker)
 	if !ok || !ok2 {
+		fail("cannot upgrade this connection")
 		http.Error(w, "stickmitm: cannot upgrade this connection", http.StatusBadGateway)
 		return
 	}
 	cc, brw, err := hj.Hijack()
 	if err != nil {
+		fail(err.Error())
 		return
 	}
 	defer cc.Close()
@@ -439,15 +509,52 @@ func (p *Proxy) upgrade(w http.ResponseWriter, sess *Session, resp *http.Respons
 	brw.WriteString("\r\n")
 	brw.Flush()
 
-	f.Note = "WebSocket / upgraded connection"
+	f.Note = "Upgraded connection (" + resp.Header.Get("Upgrade") + ")"
+	if isWebSocket(f.ReqHeaders) {
+		f.Note = "WebSocket"
+	}
 	upRec := sess.Body(f.ID, "up", p.cfg.StreamLimit)
 	downRec := sess.Body(f.ID, "down", p.cfg.StreamLimit)
-	splice(&readerConn{Conn: cc, r: brw.Reader}, upConn, upRec, downRec)
+	order := &orderLog{out: sess.Body(f.ID, "order", p.cfg.StreamLimit), limit: p.cfg.StreamLimit}
+	splice(&readerConn{Conn: cc, r: brw.Reader}, upConn, order.tap(0, upRec), order.tap(1, downRec))
 	f.ReqSize, f.ResSize = upRec.Total(), downRec.Total()
-	f.Bodies = bodies("req", reqBody.Ref(), "up", upRec.Ref(), "down", downRec.Ref())
+	f.Bodies = bodies("req", reqBody.Ref(), "up", upRec.Ref(), "down", downRec.Ref(), "order", order.out.Ref())
 	f.State = "done"
 	f.Ms = time.Since(f.Start).Milliseconds()
 	sess.Put(f)
+}
+
+// orderLog records the order in which chunks crossed the two directions of a spliced
+// connection: one 9-byte entry per chunk, the direction (0 up, 1 down) and the offset
+// where the chunk starts in that direction's stream. It lets the WebSocket view put
+// messages from both sides back into conversation order.
+type orderLog struct {
+	mu    sync.Mutex
+	out   *BodyFile
+	limit int64
+	off   [2]int64
+}
+
+func (o *orderLog) tap(dir int, rec io.Writer) io.Writer { return orderTap{o, dir, rec} }
+
+type orderTap struct {
+	o   *orderLog
+	dir int
+	rec io.Writer
+}
+
+func (t orderTap) Write(p []byte) (int, error) {
+	o := t.o
+	o.mu.Lock()
+	if o.off[t.dir] < o.limit { // beyond this nothing of the stream is stored anyway
+		var e [9]byte
+		e[0] = byte(t.dir)
+		binary.BigEndian.PutUint64(e[1:], uint64(o.off[t.dir]))
+		o.out.Write(e[:])
+	}
+	o.off[t.dir] += int64(len(p))
+	o.mu.Unlock()
+	return t.rec.Write(p)
 }
 
 // tunnel relays a non-HTTP connection (decrypted when tlsUp) and records the bytes.
@@ -464,16 +571,16 @@ func (p *Proxy) tunnel(mc *metaConn, tlsUp bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	upc, err := p.up.DialContext(ctx, "tcp", meta.dst.String())
 	if err == nil && tlsUp {
-		cfg := &tls.Config{ServerName: meta.sni, NextProtos: meta.clientALPN}
-		if p.upstreamTLS != nil {
-			cfg.RootCAs = p.upstreamTLS.RootCAs
-		}
+		cfg := p.upstreamRoots()
+		cfg.ServerName, cfg.NextProtos = meta.sni, meta.clientALPN
 		if meta.alpn != "" {
 			cfg.NextProtos = []string{meta.alpn}
 		}
 		if meta.sni == "" {
-			cfg.InsecureSkipVerify = true
-			f.Note = "No SNI; upstream certificate was not verified."
+			// The device got a certificate for the IP it dialed, so the server must
+			// prove the same. Otherwise a forged certificate would look valid to it.
+			cfg.ServerName = meta.dst.Addr().String()
+			f.Note = "No SNI; the upstream certificate was checked against the IP address."
 		}
 		tc := tls.Client(upc, cfg)
 		if err = tc.HandshakeContext(ctx); err != nil {

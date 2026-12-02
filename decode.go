@@ -9,6 +9,8 @@ import (
 	"encoding/binary"
 	"encoding/xml"
 	"io"
+	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -67,14 +69,16 @@ func decodeBody(raw []byte, encoding string) ([]byte, error) {
 type wsMessage struct {
 	Dir    string `json:"dir"` // up (client→server) or down
 	Op     string `json:"op"`
-	Len    int    `json:"len"`
+	Len    uint64 `json:"len"`
 	Text   string `json:"text,omitempty"`
 	Base64 string `json:"base64,omitempty"`
+	off    int64  // where the frame starts in its direction's stream
 }
 
 // parseWSFrames decodes a recorded WebSocket byte stream (one direction).
 func parseWSFrames(b []byte, dir string) []wsMessage {
 	var out []wsMessage
+	var off int64
 	for len(b) >= 2 {
 		op := b[0] & 0x0f
 		masked := b[1]&0x80 != 0
@@ -99,9 +103,9 @@ func parseWSFrames(b []byte, dir string) []wsMessage {
 			}
 			key, i = b[i:i+4], i+4
 		}
-		end := uint64(i) + n
-		if end > uint64(len(b)) {
-			end = uint64(len(b)) // truncated recording
+		end := len(b) // truncated recording, or a bogus length
+		if n <= uint64(len(b)-i) {
+			end = i + int(n)
 		}
 		payload := append([]byte(nil), b[i:end]...)
 		for j := range payload {
@@ -109,7 +113,7 @@ func parseWSFrames(b []byte, dir string) []wsMessage {
 				payload[j] ^= key[j%4]
 			}
 		}
-		m := wsMessage{Dir: dir, Op: wsOpName(op), Len: int(n)}
+		m := wsMessage{Dir: dir, Op: wsOpName(op), Len: n, off: off}
 		if (op == 1 || op == 8 || op == 0) && utf8.Valid(payload) {
 			m.Text = string(payload)
 		} else if len(payload) > 0 {
@@ -117,8 +121,41 @@ func parseWSFrames(b []byte, dir string) []wsMessage {
 		}
 		out = append(out, m)
 		b = b[end:]
+		off += int64(end)
 	}
 	return out
+}
+
+// orderWSMessages puts the frames of both directions into the order they crossed the
+// proxy, using the order log written by orderLog. Without one (older recordings) it
+// keeps device frames first, then server frames.
+func orderWSMessages(up, down []wsMessage, order []byte) []wsMessage {
+	msgs := append(append([]wsMessage(nil), up...), down...)
+	if len(order) < 9 {
+		return msgs
+	}
+	// Per direction: the chunk start offsets and each chunk's position in the log.
+	var starts [2][]int64
+	var seq [2][]int
+	for i := 0; i+9 <= len(order); i += 9 {
+		d := order[i] & 1
+		starts[d] = append(starts[d], int64(binary.BigEndian.Uint64(order[i+1:])))
+		seq[d] = append(seq[d], i/9)
+	}
+	key := func(m wsMessage) int {
+		d := 0
+		if m.Dir == "down" {
+			d = 1
+		}
+		// The chunk the frame starts in: the last one starting at or before it.
+		j := sort.Search(len(starts[d]), func(k int) bool { return starts[d][k] > m.off }) - 1
+		if j < 0 {
+			return -1
+		}
+		return seq[d][j]
+	}
+	sort.SliceStable(msgs, func(a, b int) bool { return key(msgs[a]) < key(msgs[b]) })
+	return msgs
 }
 
 func wsOpName(op byte) string {
@@ -136,7 +173,7 @@ func wsOpName(op byte) string {
 	case 10:
 		return "pong"
 	}
-	return "op" + string('0'+rune(op))
+	return "op" + strconv.Itoa(int(op))
 }
 
 func xmlEscape(w io.Writer, s string) error { return xml.EscapeText(w, []byte(s)) }

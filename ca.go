@@ -113,10 +113,12 @@ func (ca *CA) Leaf(name string) (*tls.Certificate, error) {
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
-	if c, ok := ca.cache[name]; ok && time.Until(c.Leaf.NotAfter) > 24*time.Hour {
+	now := effectiveNow()
+	// Also check NotBefore: a certificate minted while the clock was ahead isn't
+	// valid yet once the clock is corrected.
+	if c, ok := ca.cache[name]; ok && !now.Before(c.Leaf.NotBefore) && c.Leaf.NotAfter.Sub(now) > 24*time.Hour {
 		return c, nil
 	}
-	now := effectiveNow()
 	tmpl := &x509.Certificate{
 		SerialNumber:   randSerial(),
 		Subject:        pkix.Name{CommonName: name, Organization: []string{"stickmitm"}},
