@@ -26,6 +26,7 @@ or on any Linux box with a Wi-Fi hotspot. It is a single Go binary using about 1
                    │                     └─ other → raw TCP tunnel, bytes recorded
                    │   udp/443 → rejected (no QUIC, so apps fall back to TCP+TLS)
                    │   old TCP connections → reset, so apps reconnect through the proxy
+                   │   IPv6 from the hotspot → rejected, so apps fall back to IPv4
                    └──► LTE (or the laptop, see "No SIM")
 ```
 
@@ -69,6 +70,10 @@ ssh user@192.168.5.1 'sudo bash -s' < scripts/selftest.sh
 | Non-HTTP protocol (MQTT, custom binary) | `TCP` / `TLS` rows with the bytes in each direction |
 | DNS | Every query from the device with its answers. Raw TCP rows are labelled with the name that resolved to their IP |
 
+**IPv6** isn't intercepted. If the hotspot hands out IPv6 addresses, all IPv6 from the hotspot (forwarded
+traffic and DNS to the stick) is rejected while a capture runs, for every device on the hotspot, so apps
+fall back to IPv4, which is recorded.
+
 **Android 7+** apps don't trust user-installed CAs unless they opt in. Chrome does; most apps don't.
 To decrypt an Android app you need a rooted phone (CA in the system store) or a patched or debug build of the app.
 **iOS** apps trust the profile once you enable full trust, unless they pin certificates.
@@ -106,6 +111,8 @@ TCP through the tunnel to 1.1.1.1. UDP other than DNS doesn't get out.
 
 Data lives in `/var/lib/stickmitm/`: `ca.pem` and `ca-key.pem`, and `sessions/<id>/{meta.json,flows.jsonl,bodies/}`.
 When free disk space is below 300 MB at the start of a capture, the oldest sessions are deleted first.
+During a capture, free space is checked every 15 seconds: below 150 MB old sessions are deleted, and if that
+isn't enough, bodies are no longer stored (requests are still listed). Below 50 MB the capture stops.
 To get a **new CA**, stop the service, delete `ca.pem` and `ca-key.pem`, start it again, and reinstall on the phones.
 
 ## How it fits the OpenStick
@@ -123,7 +130,7 @@ To get a **new CA**, stop the service, delete `ca.pem` and `ca-key.pem`, start i
 ## Develop
 
 ```bash
-go test -race ./...    # MITM over HTTP/2 and 1.1, plain HTTP, WebSocket, raw TCP, TLS rejection, DNS, certs
+go test -race ./...    # MITM over HTTP/2 and 1.1, plain HTTP, WebSocket, raw TCP, TLS rejection, DNS, certs, sessions
 go vet ./... && GOOS=linux GOARCH=arm64 go vet ./...
 ```
 

@@ -13,41 +13,54 @@ import (
 // All rules live in one table ("ip stickmitm" by default), so removing it restores the
 // stick to a plain router. The kernel on the stick has no nft "redirect", so traffic is
 // DNAT'ed to the hotspot IP instead; SO_ORIGINAL_DST still reports the real destination.
+//
+// Interception is IPv4 only. While a capture runs, a second table ("ip6 stickmitm")
+// rejects IPv6 from the hotspot, so a phone that got IPv6 falls back to IPv4 instead of
+// going around the proxy.
 
 type nftFirewall struct {
 	cfg    Config
 	wifiIP netip.Addr
 	table  *nftables.Table
+	table6 *nftables.Table
 }
 
 func newFirewall(cfg Config, wifiIP netip.Addr, _ []netip.Addr) (Firewall, error) {
 	if cfg.NoFirewall {
 		return noFirewall{}, nil
 	}
-	f := &nftFirewall{cfg: cfg, wifiIP: wifiIP, table: &nftables.Table{Family: nftables.TableFamilyIPv4, Name: cfg.NFTTable}}
+	f := &nftFirewall{cfg: cfg, wifiIP: wifiIP,
+		table:  &nftables.Table{Family: nftables.TableFamilyIPv4, Name: cfg.NFTTable},
+		table6: &nftables.Table{Family: nftables.TableFamilyIPv6, Name: cfg.NFTTable}}
 	if err := f.init(); err != nil {
 		return nil, err
 	}
 	return f, nil
 }
 
-// cleanupFirewall removes the table; used at startup and by `stickmitm -cleanup`.
+// cleanupFirewall removes the tables; used at startup and by `stickmitm -cleanup`.
 func cleanupFirewall(name string) error {
 	c, err := nftables.New()
 	if err != nil {
 		return err
 	}
-	tables, err := c.ListTablesOfFamily(nftables.TableFamilyIPv4)
-	if err != nil {
-		return err
-	}
-	for _, t := range tables {
-		if t.Name == name {
-			c.DelTable(t)
-			return c.Flush()
+	found := false
+	for _, fam := range []nftables.TableFamily{nftables.TableFamilyIPv4, nftables.TableFamilyIPv6} {
+		tables, err := c.ListTablesOfFamily(fam)
+		if err != nil {
+			return err
+		}
+		for _, t := range tables {
+			if t.Name == name {
+				c.DelTable(t)
+				found = true
+			}
 		}
 	}
-	return nil
+	if !found {
+		return nil
+	}
+	return c.Flush()
 }
 
 // init installs the guard: the UI, proxy and DNS ports only answer on the hotspot
@@ -110,6 +123,22 @@ func (f *nftFirewall) StartCapture(clients []netip.Addr) error {
 				&expr.Reject{Type: unix.NFT_REJECT_ICMP_UNREACH, Code: 3})})
 		}
 	}
+
+	// IPv6 isn't intercepted, so it's refused while capturing (for every device on the
+	// hotspot: a selected device's IPv6 addresses aren't known). Forwarded traffic is
+	// rejected, TCP with a reset so apps fall back fast; DNS to the stick over IPv6 too,
+	// so lookups go through the logging forwarder.
+	c.AddTable(f.table6)
+	fwd6 := c.AddChain(&nftables.Chain{Name: "capture_fwd", Table: f.table6, Type: nftables.ChainTypeFilter,
+		Hooknum: nftables.ChainHookForward, Priority: nftables.ChainPriorityFilter})
+	in6 := c.AddChain(&nftables.Chain{Name: "capture_in", Table: f.table6, Type: nftables.ChainTypeFilter,
+		Hooknum: nftables.ChainHookInput, Priority: nftables.ChainPriorityFilter})
+	rst := &expr.Reject{Type: unix.NFT_REJECT_TCP_RST}
+	prohibited := &expr.Reject{Type: unix.NFT_REJECT_ICMP_UNREACH, Code: 1} // ICMPv6 administratively prohibited
+	c.AddRule(&nftables.Rule{Table: f.table6, Chain: fwd6, Exprs: concat(wifi, l4(unix.IPPROTO_TCP), rst)})
+	c.AddRule(&nftables.Rule{Table: f.table6, Chain: fwd6, Exprs: concat(wifi, prohibited)})
+	c.AddRule(&nftables.Rule{Table: f.table6, Chain: in6, Exprs: concat(wifi, l4(unix.IPPROTO_TCP), dport(53), rst)})
+	c.AddRule(&nftables.Rule{Table: f.table6, Chain: in6, Exprs: concat(wifi, l4(unix.IPPROTO_UDP), dport(53), prohibited)})
 	return c.Flush()
 }
 
@@ -126,6 +155,15 @@ func (f *nftFirewall) StopCapture() error {
 		if ch.Table.Name == f.cfg.NFTTable && (ch.Name == "capture_nat" || ch.Name == "capture_fwd") {
 			c.FlushChain(ch)
 			c.DelChain(ch)
+		}
+	}
+	tables6, err := c.ListTablesOfFamily(nftables.TableFamilyIPv6)
+	if err != nil {
+		return err
+	}
+	for _, t := range tables6 {
+		if t.Name == f.cfg.NFTTable {
+			c.DelTable(t) // the ip6 table holds nothing but capture rules
 		}
 	}
 	return c.Flush()

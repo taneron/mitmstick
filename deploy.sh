@@ -18,8 +18,10 @@ COPYFILE_DISABLE=1 tar czf - -C "$STAGE" . | ssh "$HOST" 'set -e
   sudo install -m 644 "$tmp/stickmitm.service" /etc/systemd/system/stickmitm.service
   if [ ! -f /etc/stickmitm.env ]; then
     pw=$(tr -dc A-Za-z0-9 </dev/urandom | head -c 16)
-    sed "s/^UI_PASSWORD=.*/UI_PASSWORD=$pw/" "$tmp/stickmitm.env.example" | sudo tee /etc/stickmitm.env >/dev/null
-    sudo chmod 600 /etc/stickmitm.env
+    # Fill it in inside the private temp dir and install it with 0600, so the
+    # password is never in a world-readable file, not even briefly.
+    (umask 077; sed "s/^UI_PASSWORD=.*/UI_PASSWORD=$pw/" "$tmp/stickmitm.env.example" >"$tmp/stickmitm.env")
+    sudo install -m 600 -o root -g root "$tmp/stickmitm.env" /etc/stickmitm.env
     echo "created /etc/stickmitm.env with a random dashboard password"
   fi
   rm -rf "$tmp"

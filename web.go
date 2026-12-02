@@ -336,12 +336,16 @@ func (wb *Web) body(w http.ResponseWriter, r *http.Request, s *Session) {
 	w.Write(data)
 }
 
+// extTypes is checked in order, so "xhtml+xml" is .html and "svg+xml" is .svg.
+var extTypes = [][2]string{{"json", ".json"}, {"html", ".html"}, {"svg", ".svg"}, {"xml", ".xml"},
+	{"javascript", ".js"}, {"png", ".png"}, {"jpeg", ".jpg"}, {"gif", ".gif"}, {"webp", ".webp"},
+	{"protobuf", ".pb"}, {"text/plain", ".txt"}}
+
 func extFor(ctype string) string {
 	ct := strings.ToLower(ctype)
-	for k, v := range map[string]string{"json": ".json", "html": ".html", "xml": ".xml", "javascript": ".js",
-		"png": ".png", "jpeg": ".jpg", "gif": ".gif", "webp": ".webp", "protobuf": ".pb", "text/plain": ".txt"} {
-		if strings.Contains(ct, k) {
-			return v
+	for _, kv := range extTypes {
+		if strings.Contains(ct, kv[0]) {
+			return kv[1]
 		}
 	}
 	return ".bin"
@@ -352,11 +356,20 @@ func (wb *Web) ws(w http.ResponseWriter, r *http.Request, s *Session) {
 	if f == nil {
 		return
 	}
-	var msgs []wsMessage
-	for _, dir := range []string{"up", "down"} {
+	if !isWebSocket(f.ReqHeaders) {
+		http.Error(w, "not a WebSocket", http.StatusNotFound)
+		return
+	}
+	var frames [2][]wsMessage
+	for i, dir := range []string{"up", "down"} {
 		if data, _, _, ok := readBody(s, f, dir, true); ok {
-			msgs = append(msgs, parseWSFrames(data, dir)...)
+			frames[i] = parseWSFrames(data, dir)
 		}
+	}
+	order, _, _, _ := readBody(s, f, "order", true)
+	msgs := orderWSMessages(frames[0], frames[1], order)
+	if msgs == nil {
+		msgs = []wsMessage{}
 	}
 	writeJSON(w, msgs)
 }
@@ -442,11 +455,13 @@ func (wb *Web) har(w http.ResponseWriter, r *http.Request, s *Session) {
 	w.Header().Set("Content-Disposition", `attachment; filename="stickmitm-`+s.Meta().ID+`.har"`)
 	io.WriteString(w, `{"log":{"version":"1.2","creator":{"name":"stickmitm","version":"`+version+`"},"entries":[`)
 	first := true
+	full, done := s.FullFlows()
+	defer done()
 	for _, f := range s.All() {
 		if f.Kind != "http" {
 			continue
 		}
-		b, err := json.Marshal(harEntry(s, f))
+		b, err := json.Marshal(harEntry(s, full(f)))
 		if err != nil {
 			continue
 		}
@@ -478,27 +493,31 @@ func harHeaders(h http.Header) []harNV {
 func harEntry(s *Session, f *Flow) map[string]any {
 	content := map[string]any{"size": f.ResSize, "mimeType": f.CType}
 	if data, _, _, ok := readBody(s, f, "res", false); ok {
-		if utf8.Valid(data) {
-			content["text"] = string(data)
-		} else {
-			content["text"] = base64.StdEncoding.EncodeToString(data)
-			content["encoding"] = "base64"
-		}
+		harText(content, data)
 	}
+	// Proto is "client side → upstream side"; HAR describes what the device saw.
+	proto, _, _ := strings.Cut(f.Proto, " → ")
 	req := map[string]any{
-		"method": f.Method, "url": f.URL, "httpVersion": f.Proto, "headers": harHeaders(f.ReqHeaders),
+		"method": f.Method, "url": f.URL, "httpVersion": proto, "headers": harHeaders(f.ReqHeaders),
 		"queryString": []harNV{}, "cookies": []harNV{}, "headersSize": -1, "bodySize": f.ReqSize,
 	}
 	if data, ctype, _, ok := readBody(s, f, "req", false); ok {
-		req["postData"] = map[string]any{"mimeType": ctype, "text": string(data)}
+		post := map[string]any{"mimeType": ctype}
+		harText(post, data)
+		req["postData"] = post
 	}
 	status := f.Status
+	errText := f.Error
+	if f.State != "done" && errText == "" {
+		// Status 0 is how HAR marks a request without a (complete) response.
+		errText = "incomplete: the exchange was still open when it was last recorded"
+	}
 	return map[string]any{
 		"startedDateTime": f.Start.Format(time.RFC3339Nano),
 		"time":            f.Ms,
 		"request":         req,
 		"response": map[string]any{
-			"status": status, "statusText": http.StatusText(status), "httpVersion": f.Proto,
+			"status": status, "statusText": http.StatusText(status), "httpVersion": proto,
 			"headers": harHeaders(f.ResHeaders), "cookies": []harNV{}, "content": content,
 			"redirectURL": http.Header(f.ResHeaders).Get("Location"), "headersSize": -1, "bodySize": f.ResSize,
 		},
@@ -506,8 +525,19 @@ func harEntry(s *Session, f *Flow) map[string]any {
 		"timings":         map[string]any{"send": 0, "wait": f.Ms, "receive": 0},
 		"serverIPAddress": hostOnly(f.Dst),
 		"_client":         f.Client,
-		"_error":          f.Error,
+		"_error":          errText,
 	}
+}
+
+// harText stores a body as text, or as base64 with "encoding" when it isn't UTF-8
+// (as HAR does for response content; tools that read it accept it in postData too).
+func harText(m map[string]any, data []byte) {
+	if utf8.Valid(data) {
+		m["text"] = string(data)
+		return
+	}
+	m["text"] = base64.StdEncoding.EncodeToString(data)
+	m["encoding"] = "base64"
 }
 
 func (wb *Web) zip(w http.ResponseWriter, r *http.Request, s *Session) {

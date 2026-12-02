@@ -87,10 +87,15 @@ const pad = n => String(n).padStart(2, '0');
 function hms(d) { d = new Date(d); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
 function sessionLabel(m) {
   const id = m.id;
-  const d = id.slice(6, 8) + '.' + id.slice(4, 6) + '. ' + id.slice(9, 11) + ':' + id.slice(11, 13);
+  const d = id.slice(6, 8) + '.' + id.slice(4, 6) + '. ' + id.slice(9, 11) + ':' + id.slice(11, 13) + (id.length > 15 ? ' #' + id.slice(16) : '');
   return (m.active ? '● live · ' : '') + d + ' · ' + m.flows + ' flows';
 }
 function kindGroup(k) { return (KINDS.find(x => x.match(k)) || KINDS[0]).id; }
+// Summaries carry no headers; the flow's note says what kind of upgrade it was.
+function isWS(f) {
+  if (f.reqHeaders) return /websocket/i.test((f.reqHeaders.Upgrade || []).join(','));
+  return !f.note || f.note === 'WebSocket' || /WebSocket \//.test(f.note);
+}
 
 // ---------- status & control ----------
 async function refreshStatus() {
@@ -126,7 +131,7 @@ function renderPills() {
 let controlKey = '';
 function renderControl() {
   const st = S.status, c = $('control');
-  const key = JSON.stringify([st.capture.active, st.capture.clients, st.clients]);
+  const key = JSON.stringify([st.capture.active, st.capture.clients, st.capture.lowDisk, st.clients]);
   if (key === controlKey) { const cd = c.querySelector('.countdown'); if (cd) cd.textContent = remaining(); return; }
   controlKey = key;
   c.replaceChildren();
@@ -139,6 +144,7 @@ function renderControl() {
       el('button', { class: 'btn', onclick: () => act('/api/capture/extend', { minutes: 15 }) }, '+15 min'),
       el('button', { class: 'btn rec', onclick: () => act('/api/capture/stop', {}) }, 'Stop'),
       el('p', { class: 'tip' }, 'Force-quit and reopen the app you are investigating so it opens fresh connections. Turn off mobile data on the phone so the app can\'t go around the Wi-Fi.'),
+      st.capture.lowDisk ? el('p', { class: 'callout err' }, 'The stick is almost out of disk space: requests are still listed, but their bodies are no longer saved. The capture stops by itself if space runs out. Delete old sessions to free space.') : null,
     );
     return;
   }
@@ -188,9 +194,8 @@ async function loadSessions(want) {
 function openSession(id) {
   S.sid = id || null; S.flows = new Map(); S.rows = new Map(); S.rev = 0; S.sel = null;
   $('detail').classList.remove('show');
-  renderList(true);
+  if (S.tab === 'hosts') renderHosts(); else renderList();
   if (S.sid) pollFlows();
-  if (S.tab === 'hosts') renderHosts();
 }
 function updateExport() {
   const ok = !!S.sid, live = ok && isLive(S.sid);
@@ -218,23 +223,30 @@ async function pollFlows() {
     const r = await getJSON('/api/sessions/' + sid + '/flows?since=' + S.rev);
     if (sid !== S.sid) return;
     S.rev = r.rev;
-    if (r.flows.length > 40) { for (const f of r.flows) S.flows.set(f.id, f); renderList(); }
-    else for (const f of r.flows) { S.flows.set(f.id, f); upsertRow(f); }
-    if (r.flows.length) { updateCounts(); if (S.sel && r.flows.some(f => f.id === S.sel && f.state === 'done')) showDetail(S.sel, true); }
+    for (const f of r.flows) S.flows.set(f.id, f);
+    // The Hosts tab owns the list; flows are kept and drawn when switching back.
+    if (S.tab === 'flows' && r.flows.length) {
+      if (r.flows.length > 40) renderList(); else for (const f of r.flows) upsertRow(f);
+      updateCounts();
+      if (S.sel && r.flows.some(f => f.id === S.sel && f.state === 'done')) showDetail(S.sel, true);
+    }
     const m = S.sessions.find(s => s.id === sid);
     if (m && m.active && !r.meta.active) loadSessions();
   } catch (e) { /* retry next tick */ }
   finally { polling = false; }
 }
+// Counts visible rows and drops the empty-state message once there are flows.
+// (renderList draws the empty state; calling it from here would recurse forever.)
 function updateCounts() {
+  if (S.tab !== 'flows') return;
   let n = 0;
   for (const tr of S.rows.values()) if (!tr.hidden) n++;
   $('n-flows').textContent = S.flows.size ? (n === S.flows.size ? n : n + '/' + S.flows.size) : '';
-  if (!S.flows.size) renderList(true); else { const e = $('list').querySelector('.empty'); if (e) e.remove(); }
+  if (S.flows.size) { const e = $('list').querySelector('.empty'); if (e) e.remove(); }
 }
 function badge(f) {
   switch (f.kind) {
-    case 'http': return el('span', { class: 'badge ' + (f.method || '').toLowerCase() }, f.status === 101 ? 'WS' : f.method);
+    case 'http': return el('span', { class: 'badge ' + (f.method || '').toLowerCase() }, f.status === 101 ? (isWS(f) ? 'WS' : 'UPG') : f.method);
     case 'dns': return el('span', { class: 'badge dns' }, 'DNS');
     case 'tls-fail': return el('span', { class: 'badge fail' }, 'TLS ✗');
     case 'tls-noreq': return el('span', { class: 'badge fail' }, 'TLS ?');
@@ -288,7 +300,7 @@ function upsertRow(f) {
   S.rows.set(f.id, tr);
   S.maxRow = Math.max(S.maxRow, f.id);
 }
-function renderList(empty) {
+function renderList() {
   const list = $('list');
   list.replaceChildren(el('div', { class: 'row head' }, el('span', {}, 'Time'), el('span', {}, 'Type'), el('span', {}, 'Status'),
     el('span', {}, 'Host'), el('span', {}, 'Path / details'), el('span', { style: 'text-align:right' }, 'Size'), el('span', { style: 'text-align:right' }, 'Dur.')));
@@ -372,7 +384,11 @@ async function showDetail(id, refresh) {
     box.append(section('Request headers', headers(f.reqHeaders)));
     if (f.bodies && f.bodies.req) box.append(await bodySection('Request body', f, 'req'));
     if (f.resHeaders) box.append(section('Response headers', headers(f.resHeaders)));
-    if (f.status === 101) box.append(await wsSection(f));
+    if (f.status === 101 && isWS(f)) box.append(await wsSection(f));
+    else if (f.status === 101) {
+      if (f.bodies && f.bodies.up) box.append(await bodySection('Sent by the device', f, 'up'));
+      if (f.bodies && f.bodies.down) box.append(await bodySection('Sent by the server', f, 'down'));
+    }
     else if (f.bodies && f.bodies.res) box.append(await bodySection('Response body', f, 'res'));
     if (f.resTrailers) box.append(section('Trailers', headers(f.resTrailers)));
   }
@@ -467,13 +483,18 @@ function hexdump(b) {
 async function copyCurl(f) {
   const q = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
   let cmd = 'curl -X ' + f.method + ' ' + q(f.url);
+  // The body is fetched decoded, so its Content-Encoding no longer applies.
   for (const [k, vv] of Object.entries(f.reqHeaders || {})) {
-    if (/^(host|content-length|connection|accept-encoding)$/i.test(k)) continue;
+    if (/^(host|content-length|connection|accept-encoding|content-encoding)$/i.test(k)) continue;
     for (const v of vv) cmd += ' \\\n  -H ' + q(k + ': ' + v);
   }
   if (f.bodies && f.bodies.req && f.bodies.req.total < 65536) {
-    const t = await api('/api/sessions/' + S.sid + '/flows/' + f.id + '/body/req').then(r => r.text()).catch(() => '');
-    if (t) cmd += ' \\\n  --data-raw ' + q(t);
+    const buf = await api('/api/sessions/' + S.sid + '/flows/' + f.id + '/body/req').then(r => r.arrayBuffer()).then(b => new Uint8Array(b)).catch(() => null);
+    let text = null;
+    try { text = buf && new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) {}
+    if (text) cmd += ' \\\n  --data-raw ' + q(text);
+    // Not UTF-8 (protobuf, …): pass the exact bytes; printf's \xHH escapes also cover NUL.
+    else if (buf && buf.length) cmd += ' \\\n  --data-binary @<(printf ' + q([...buf].map(b => '\\x' + b.toString(16).padStart(2, '0')).join('')) + ')';
   }
   try { await navigator.clipboard.writeText(cmd); } catch (e) { prompt('Copy:', cmd); }
 }
@@ -496,7 +517,9 @@ async function renderHosts() {
       el('span', { class: 'p' }, what),
       el('span', { class: 'sz' }, bytes(h.up)),
       el('span', { class: 'sz' }, bytes(h.down)),
-      el('span', {}, h.tlsIssues ? el('span', { class: 'badge fail', title: 'Certificate rejected: pinned, or CA not trusted' }, h.tlsIssues + ' rejected') : (h.kinds.http ? el('span', { class: 'badge' }, 'decrypted') : ''))));
+      el('span', {},
+        h.kinds.http ? el('span', { class: 'badge' }, 'decrypted') : null,
+        h.tlsIssues ? el('span', { class: 'badge fail', title: 'Connections that rejected the certificate (pinned, or CA not trusted) or sent nothing after the handshake' }, h.tlsIssues + ' rejected') : null)));
   }
   if (!shown.length) wrap.append(el('div', { class: 'empty' }, 'No hosts yet.'));
   $('list').replaceChildren(wrap);
@@ -506,7 +529,7 @@ function setTab(t) {
   for (const b of document.querySelectorAll('.tabs button')) b.setAttribute('aria-selected', b.dataset.tab === t ? 'true' : 'false');
   $('kinds').hidden = t !== 'flows';
   closeDetail();
-  if (t === 'flows') renderList(); else renderHosts();
+  if (t === 'flows') { renderList(); pollFlows(); } else renderHosts();
 }
 for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => setTab(b.dataset.tab);
 
