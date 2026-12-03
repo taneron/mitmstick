@@ -1,4 +1,4 @@
-// stickmitm: a small transparent HTTPS-intercepting proxy for an OpenStick (or any
+// mitmstick: a small transparent HTTPS-intercepting proxy for an OpenStick (or any
 // Linux box with a Wi-Fi hotspot). Phones join the hotspot, install the stick's CA from
 // http://<hotspot-ip>/, and while a timed capture runs, their traffic is decrypted and
 // recorded for inspection in the web UI.
@@ -15,12 +15,13 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
 
 func main() {
-	cleanup := flag.Bool("cleanup", false, "remove stickmitm's firewall rules and exit")
+	cleanup := flag.Bool("cleanup", false, "remove mitmstick's firewall rules and exit")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	log.SetFlags(0)
@@ -40,7 +41,7 @@ func main() {
 		log.Fatal(err)
 	}
 	wifiIP := waitForIPv4(cfg.WifiIface)
-	log.Printf("stickmitm %s, hotspot %s on %s, uplink check via %s", version, wifiIP, cfg.WifiIface, cfg.Socks)
+	log.Printf("mitmstick %s, hotspot %s on %s, uplink check via %s", version, wifiIP, cfg.WifiIface, cfg.Socks)
 	if cfg.UIPassword == "" {
 		log.Printf("WARNING: UI_PASSWORD is empty, the dashboard is open to everyone on the hotspot")
 	}
@@ -56,9 +57,11 @@ func main() {
 		log.Fatal(err)
 	}
 	uiIPs := []netip.Addr{wifiIP, netip.MustParseAddr("127.0.0.1")}
+	mdnsIfaces := map[string]netip.Addr{cfg.WifiIface: wifiIP}
 	for _, ifc := range cfg.UIIfaces {
 		if ip, err := ifaceIPv4(ifc); err == nil {
 			uiIPs = append(uiIPs, ip)
+			mdnsIfaces[ifc] = ip
 		} else {
 			log.Printf("UI_IFACES: %s has no IPv4 address, skipping", ifc)
 		}
@@ -92,7 +95,18 @@ func main() {
 	dns := &DNS{conn: dnsConn, upstream: dnsUp, up: up, capture: capture, names: names}
 	go dns.Serve()
 
-	web := newWeb(cfg, ca, store, capture, up, wifiIP)
+	localName := ""
+	if name, ok := mdnsName(cfg.MDNSName); ok {
+		if m, err := startMDNS(name, mdnsIfaces); err != nil {
+			log.Printf("mdns: %v (open the UI by IP instead)", err)
+		} else {
+			localName = strings.TrimSuffix(name.String(), ".")
+			go m.Serve()
+			log.Printf("mdns: answering %s", localName)
+		}
+	}
+
+	web := newWeb(cfg, ca, store, capture, up, wifiIP, localName)
 	handler := web.Handler()
 	tlsCfg := &tls.Config{GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		name := h.ServerName

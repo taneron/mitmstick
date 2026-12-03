@@ -28,13 +28,14 @@ type Config struct {
 	Socks       string // SOCKS5 uplink used when the stick has no default route (ssh -R)
 	DNSUpstream string // where intercepted DNS queries go; empty = dnsmasq on the hotspot IP
 	NFTTable    string // nftables table name (the self-test uses its own)
+	MDNSName    string // answer <MDNSName>.local over mDNS on the UI interfaces; "off" disables
 	NoFirewall  bool   // development only: do not touch nftables
 }
 
 func loadConfig() Config {
 	c := Config{
 		WifiIface:   env("WIFI_IFACE", "wlan0"),
-		DataDir:     env("DATA_DIR", "/var/lib/stickmitm"),
+		DataDir:     env("DATA_DIR", "/var/lib/mitmstick"),
 		UIPassword:  os.Getenv("UI_PASSWORD"),
 		HTTPPort:    envInt("HTTP_PORT", 80),
 		HTTPSPort:   envInt("HTTPS_PORT", 443),
@@ -45,7 +46,8 @@ func loadConfig() Config {
 		MaxMinutes:  envInt("MAX_MINUTES", 240),
 		Socks:       env("UPSTREAM_SOCKS", "127.0.0.1:1080"),
 		DNSUpstream: os.Getenv("DNS_UPSTREAM"),
-		NFTTable:    env("NFT_TABLE", "stickmitm"),
+		NFTTable:    env("NFT_TABLE", "mitmstick"),
+		MDNSName:    env("MDNS_NAME", "mitmstick"),
 		NoFirewall:  os.Getenv("NO_FIREWALL") == "1",
 	}
 	for _, s := range strings.Split(os.Getenv("UI_IFACES"), ",") {

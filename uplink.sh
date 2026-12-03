@@ -1,7 +1,7 @@
 #!/bin/bash
 # Give the stick internet through this laptop when it has no LTE (no SIM, no signal).
 # Opens a SOCKS5 proxy on the stick (127.0.0.1:1080) that exits through this machine;
-# stickmitm uses it automatically while there is no default route. Ctrl-C to stop.
+# mitmstick uses it automatically while there is no default route. Ctrl-C to stop.
 # usage: ./uplink.sh [user@host]
 set -euo pipefail
 HOST=${1:-user@192.168.5.1}
