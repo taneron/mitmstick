@@ -3,14 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>stickmitm</title>
+<title>mitmstick</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<meta name="theme-color" content="#000000">
+<script>try { var t = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); if (t === 'light') { document.documentElement.dataset.theme = 'light'; document.querySelector('meta[name=theme-color]').content = '#ffffff'; } } catch (e) {}</script>
+<link rel="preload" href="/static/fonts/AlphaLyrae-Medium.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div class="app">
   <div class="topbar">
-    <a class="brand" href="/" title="Certificate install page" style="text-decoration:none;color:inherit">
-      <span class="logo" aria-hidden="true"></span><h1>stickmitm</h1>
+    <a class="brand" href="/" title="Certificate install page">
+      <img class="logo" src="/static/logo.svg" alt="" width="27" height="27"><h1>mitmstick</h1>
     </a>
     <div class="pills">
       <span class="pill" id="p-capture"><span class="d"></span><span>…</span></span>
@@ -18,6 +23,7 @@
       <span class="pill" id="p-clock" hidden><span class="d"></span><span></span></span>
     </div>
     <select id="session" aria-label="Session"></select>
+    <button class="theme-btn" type="button" id="theme" title="Switch light / dark" aria-label="Switch light or dark mode"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
   </div>
 
   <div class="control" id="control"></div>
@@ -30,8 +36,8 @@
     <input type="search" id="filter" placeholder="Filter: host, path, status, IP…" autocomplete="off">
     <div class="kinds" id="kinds"></div>
     <span class="spacer"></span>
-    <a class="btn sm" id="dl-har">HAR</a>
-    <a class="btn sm" id="dl-zip">ZIP</a>
+    <a class="btn sm" id="dl-har" title="Download as HAR (for browser dev tools, Charles, …)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>HAR</a>
+    <a class="btn sm" id="dl-zip" title="Download everything, bodies included"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>ZIP</a>
     <button class="btn sm danger" id="del">Delete</button>
   </div>
 
@@ -71,7 +77,7 @@ function el(tag, attrs, ...kids) {
   return e;
 }
 async function api(path, opts = {}) {
-  opts.headers = Object.assign({ 'X-Stickmitm': '1' }, opts.headers || {});
+  opts.headers = Object.assign({ 'X-Mitmstick': '1' }, opts.headers || {});
   if (opts.json) { opts.body = JSON.stringify(opts.json); opts.headers['Content-Type'] = 'application/json'; opts.method = opts.method || 'POST'; }
   const r = await fetch(path, opts);
   if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
@@ -85,6 +91,7 @@ function bytes(n) {
   return (n / 1048576).toFixed(1) + ' MB';
 }
 const pad = n => String(n).padStart(2, '0');
+function dur(ms) { return !ms ? '' : ms < 1000 ? ms + ' ms' : ms < 60000 ? (ms / 1000).toFixed(ms < 10000 ? 2 : 1) + ' s' : (ms / 60000).toFixed(1) + ' min'; }
 function hms(d) { d = new Date(d); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); }
 function sessionLabel(m) {
   const id = m.id;
@@ -136,6 +143,7 @@ function renderControl() {
   if (key === controlKey) { const cd = c.querySelector('.countdown'); if (cd) cd.textContent = remaining(); return; }
   controlKey = key;
   c.replaceChildren();
+  c.classList.toggle('live', st.capture.active);
   if (st.capture.active) {
     const who = st.capture.clients && st.capture.clients.length ? st.capture.clients.join(', ') : 'all devices on the hotspot';
     c.append(
@@ -145,7 +153,7 @@ function renderControl() {
       el('button', { class: 'btn', onclick: () => act('/api/capture/extend', { minutes: 15 }) }, '+15 min'),
       el('button', { class: 'btn rec', onclick: () => act('/api/capture/stop', {}) }, 'Stop'),
       el('p', { class: 'tip' }, 'Force-quit and reopen the app you are investigating so it opens fresh connections. Turn off mobile data on the phone so the app can\'t go around the Wi-Fi.'),
-      st.capture.lowDisk ? el('p', { class: 'callout err' }, 'The stick is almost out of disk space: requests are still listed, but their bodies are no longer saved. The capture stops by itself if space runs out. Delete old sessions to free space.') : null,
+      st.capture.lowDisk ? el('p', { class: 'callout err' }, 'The stick is almost out of disk space: requests are still listed, but their bodies are no longer saved. The capture stops by itself if space runs out. Delete old sessions to free space.') : '',
     );
     return;
   }
@@ -258,12 +266,12 @@ function trustHint() {
   h.hidden = !(refused >= 3 && decrypted === 0);
   if (!h.hidden) h.replaceChildren(
     el('b', {}, refused + ' HTTPS connections refused the stick\'s certificate and none were decrypted. '),
-    'The phone probably doesn\'t trust it yet. On iPhone: Settings → General → About → Certificate Trust Settings → switch on the stickmitm CA (installing the profile alone is not enough). ',
+    'The phone probably doesn\'t trust it yet. On iPhone: Settings → General → About → Certificate Trust Settings → switch on the mitmstick CA (installing the profile alone is not enough). ',
     'Android apps ignore user certificates, see the ', el('a', { href: '/' }, 'install page'), '.');
 }
 function badge(f) {
   switch (f.kind) {
-    case 'http': return el('span', { class: 'badge ' + (f.method || '').toLowerCase() }, f.status === 101 ? (isWS(f) ? 'WS' : 'UPG') : f.method);
+    case 'http': return f.status === 101 ? el('span', { class: 'badge upg' }, isWS(f) ? 'WS' : 'UPG') : el('span', { class: 'badge ' + (f.method || '').toLowerCase() }, f.method);
     case 'dns': return el('span', { class: 'badge dns' }, 'DNS');
     case 'tls-fail': return el('span', { class: 'badge fail' }, 'TLS ✗');
     case 'tls-noreq': return el('span', { class: 'badge fail' }, 'TLS ?');
@@ -293,7 +301,7 @@ function rowFor(f) {
     el('span', { class: 'h', title: f.host || '' }, f.host || f.dst),
     el('span', { class: 'p', title: describe(f) }, describe(f)),
     el('span', { class: 'sz' }, bytes(f.resSize || f.reqSize)),
-    el('span', { class: 'ms' }, f.ms ? f.ms + ' ms' : ''),
+    el('span', { class: 'ms' }, dur(f.ms)),
   );
 }
 function matches(f) {
@@ -307,6 +315,7 @@ function upsertRow(f) {
   const tr = rowFor(f);
   tr.hidden = !matches(f);
   const old = S.rows.get(f.id);
+  if (!old) tr.classList.add('new');
   if (old) old.replaceWith(tr);
   else if (f.id > S.maxRow) list.firstElementChild.after(tr); // newest first, right under the header
   else {
@@ -385,7 +394,7 @@ async function showDetail(id, refresh) {
 
   const info = [
     ['Client', f.client], ['Server', f.dst], ['Host', f.host], ['SNI', f.sni], ['ALPN', f.alpn],
-    ['Protocol', f.proto], ['Status', f.status], ['Started', new Date(f.start).toLocaleString()], ['Duration', f.ms ? f.ms + ' ms' : ''],
+    ['Protocol', f.proto], ['Status', f.status], ['Started', new Date(f.start).toLocaleString()], ['Duration', dur(f.ms)],
     ['Sent', bytes(f.reqSize)], ['Received', bytes(f.resSize)], ['State', f.state === 'open' ? 'still open' : ''],
   ];
   box.append(section('Overview', kv(info)));
@@ -535,7 +544,7 @@ async function renderHosts() {
       el('span', { class: 'sz' }, bytes(h.up)),
       el('span', { class: 'sz' }, bytes(h.down)),
       el('span', {},
-        h.kinds.http ? el('span', { class: 'badge' }, 'decrypted') : null,
+        h.kinds.http ? el('span', { class: 'badge ok' }, 'decrypted') : null,
         h.tlsIssues ? el('span', { class: 'badge fail', title: 'Connections that rejected the certificate (pinned, or CA not trusted) or sent nothing after the handshake' }, h.tlsIssues + ' rejected') : null)));
   }
   if (!shown.length) wrap.append(el('div', { class: 'empty' }, 'No hosts yet.'));
@@ -549,6 +558,14 @@ function setTab(t) {
   if (t === 'flows') { renderList(); pollFlows(); } else renderHosts();
 }
 for (const b of document.querySelectorAll('.tabs button')) b.onclick = () => setTab(b.dataset.tab);
+
+// ---------- theme ----------
+document.getElementById('theme').onclick = function () {
+  var light = document.documentElement.dataset.theme !== 'light';
+  if (light) document.documentElement.dataset.theme = 'light'; else delete document.documentElement.dataset.theme;
+  try { localStorage.setItem('theme', light ? 'light' : 'dark'); } catch (e) {}
+  var m = document.querySelector('meta[name=theme-color]'); if (m) m.content = light ? '#ffffff' : '#000000';
+};
 
 // ---------- boot ----------
 (async function boot() {

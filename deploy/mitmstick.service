@@ -1,17 +1,17 @@
 [Unit]
-Description=stickmitm: Wi-Fi HTTPS inspection proxy with web UI
+Description=mitmstick: Wi-Fi HTTPS inspection proxy with web UI
 After=NetworkManager.service
 Wants=NetworkManager.service
 
 [Service]
-EnvironmentFile=-/etc/stickmitm.env
+EnvironmentFile=-/etc/mitmstick.env
 Environment=GOMEMLIMIT=96MiB
-ExecStart=/usr/local/bin/stickmitm
+ExecStart=/usr/local/bin/mitmstick
 # Removes the firewall table even if the process died, so the hotspot never stays redirected.
-ExecStopPost=/usr/local/bin/stickmitm -cleanup
+ExecStopPost=/usr/local/bin/mitmstick -cleanup
 Restart=on-failure
 RestartSec=3
-StateDirectory=stickmitm
+StateDirectory=mitmstick
 StateDirectoryMode=0700
 LimitNOFILE=8192
 # root, but only with the powers it needs: nftables, ports 80/443, setting the clock.

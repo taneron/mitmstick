@@ -10,11 +10,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// All rules live in one table ("ip stickmitm" by default), so removing it restores the
+// All rules live in one table ("ip mitmstick" by default), so removing it restores the
 // stick to a plain router. The kernel on the stick has no nft "redirect", so traffic is
 // DNAT'ed to the hotspot IP instead; SO_ORIGINAL_DST still reports the real destination.
 //
-// Interception is IPv4 only. While a capture runs, a second table ("ip6 stickmitm")
+// Interception is IPv4 only. While a capture runs, a second table ("ip6 mitmstick")
 // rejects IPv6 from the hotspot, so a phone that got IPv6 falls back to IPv4 instead of
 // going around the proxy.
 
@@ -38,7 +38,7 @@ func newFirewall(cfg Config, wifiIP netip.Addr, _ []netip.Addr) (Firewall, error
 	return f, nil
 }
 
-// cleanupFirewall removes the tables; used at startup and by `stickmitm -cleanup`.
+// cleanupFirewall removes the tables; used at startup and by `mitmstick -cleanup`.
 func cleanupFirewall(name string) error {
 	c, err := nftables.New()
 	if err != nil {
