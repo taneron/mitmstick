@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 460" width="1200" height="460" role="img" aria-label="Phone joins the stick's Wi-Fi; during a capture the stick decrypts and records traffic, then forwards it over LTE to the internet">
+  <defs>
+    <radialGradient id="glow" cx="50%" cy="40%" r="50%">
+      <stop offset="0" stop-color="#ee0000" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#ee0000" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" fill="none" stroke="#ffffff" stroke-opacity=".045"/>
+    </pattern>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10z" fill="#8e8d95"/>
+    </marker>
+    <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 10 5 0 10z" fill="#ee0000"/>
+    </marker>
+    <style>
+      .t { font-family: "Red Hat Display", "Segoe UI", Helvetica, Arial, sans-serif; fill: #f2f1ee; }
+      .m { font-family: "Red Hat Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #8e8d95; }
+      .h { font-size: 26px; font-weight: 800; letter-spacing: -.5px; }
+      .s { font-size: 13px; letter-spacing: 1.6px; }
+      .b { font-size: 15px; fill: #c9c8cd; }
+    </style>
+  </defs>
+  <rect width="1200" height="460" rx="24" fill="#09090a"/>
+  <rect width="1200" height="460" rx="24" fill="url(#grid)"/>
+  <ellipse cx="600" cy="200" rx="420" ry="230" fill="url(#glow)"/>
+  <rect x=".5" y=".5" width="1199" height="459" rx="23.5" fill="none" stroke="#222226"/>
+
+  <!-- phone -->
+  <g transform="translate(70 92)">
+    <rect width="150" height="240" rx="30" fill="#141416" stroke="#3a3a40" stroke-width="1.5"/>
+    <rect x="52" y="12" width="46" height="8" rx="4" fill="#2a2a2f"/>
+    <rect x="22" y="44" width="106" height="12" rx="6" fill="#26262b"/>
+    <rect x="22" y="66" width="80" height="12" rx="6" fill="#26262b"/>
+    <rect x="22" y="100" width="106" height="62" rx="12" fill="#1c1c20"/>
+    <rect x="22" y="174" width="106" height="12" rx="6" fill="#26262b"/>
+    <text class="t h" x="75" y="290" text-anchor="middle">Phone</text>
+    <text class="m s" x="75" y="314" text-anchor="middle">APP + STICK CA</text>
+  </g>
+
+  <!-- wifi link -->
+  <path d="M240 212H372" stroke="#ee0000" stroke-width="2.5" stroke-dasharray="2 8" stroke-linecap="round" marker-end="url(#arr-red)"/>
+  <text class="m s" x="306" y="196" text-anchor="middle">WI-FI</text>
+
+  <!-- stick -->
+  <g transform="translate(390 70)">
+    <rect width="420" height="284" rx="26" fill="#121214" stroke="#ee0000" stroke-opacity=".55" stroke-width="1.5"/>
+    <g transform="translate(26 24) scale(.75)">
+      <rect width="64" height="64" rx="15" fill="#0b0b0c" stroke="#303036"/>
+      <path d="M14 45V20l18 20.5L50 20v25" fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="32" cy="41" r="7.5" fill="#ee0000" stroke="#0b0b0c" stroke-width="3"/>
+    </g>
+    <text class="t h" x="88" y="56"><tspan font-weight="850">mitm</tspan><tspan font-weight="400">stick</tspan></text>
+    <text class="m s" x="394" y="54" text-anchor="end">MITMSTICK.LOCAL</text>
+    <line x1="26" y1="92" x2="394" y2="92" stroke="#222226"/>
+    <g class="b">
+      <circle cx="38" cy="124" r="4" fill="#ee0000"/>
+      <text class="t b" x="54" y="129">DNS forwarder logs every lookup</text>
+      <circle cx="38" cy="160" r="4" fill="#ee0000"/>
+      <text class="t b" x="54" y="165">Certificate minted per server name (SNI)</text>
+      <circle cx="38" cy="196" r="4" fill="#ee0000"/>
+      <text class="t b" x="54" y="201">HTTP/1.1 · HTTP/2 · WebSocket · raw TCP recorded</text>
+      <circle cx="38" cy="232" r="4" fill="#ee0000"/>
+      <text class="t b" x="54" y="237">QUIC and IPv6 refused, so apps fall back</text>
+    </g>
+    <text class="m s" x="26" y="268">ONLY WHILE A TIMED CAPTURE RUNS</text>
+  </g>
+
+  <!-- uplink -->
+  <path d="M828 212H960" stroke="#8e8d95" stroke-width="2.5" stroke-linecap="round" marker-end="url(#arr)"/>
+  <text class="m s" x="894" y="196" text-anchor="middle">LTE</text>
+
+  <!-- internet -->
+  <g transform="translate(980 122)">
+    <circle cx="75" cy="90" r="74" fill="#141416" stroke="#3a3a40" stroke-width="1.5"/>
+    <ellipse cx="75" cy="90" rx="30" ry="74" fill="none" stroke="#3a3a40"/>
+    <path d="M1 90H149M12 52H138M12 128H138" stroke="#3a3a40"/>
+    <text class="t h" x="75" y="210" text-anchor="middle">Internet</text>
+  </g>
+
+  <!-- dashboard -->
+  <path d="M600 354V384" stroke="#8e8d95" stroke-width="2" stroke-linecap="round"/>
+  <rect x="440" y="384" width="320" height="48" rx="24" fill="#ee0000"/>
+  <text class="t" x="600" y="414" text-anchor="middle" font-size="16" font-weight="700" fill="#ffffff">Dashboard · flows · hosts · HAR</text>
+</svg>
