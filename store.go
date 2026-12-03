@@ -58,9 +58,10 @@ type DNSInfo struct {
 }
 
 type BodyRef struct {
-	File   string `json:"file"`
-	Stored int64  `json:"stored"`
-	Total  int64  `json:"total"`
+	File    string `json:"file"`
+	Stored  int64  `json:"stored"`
+	Total   int64  `json:"total"`
+	Skipped bool   `json:"skipped,omitempty"` // its Content-Type is in SKIP_BODIES: counted, not stored
 }
 
 func (f Flow) summary() Flow {
@@ -263,6 +264,7 @@ type BodyFile struct {
 	path, name string
 	limit      int64
 	stop       *atomic.Bool // when set, store nothing more (low disk)
+	skipped    bool         // set by Skip: count the bytes, store none
 
 	mu     sync.Mutex
 	f      *os.File
@@ -295,6 +297,14 @@ func (b *BodyFile) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// Skip makes the body count its bytes but store none of them (SKIP_BODIES).
+// Call it before the first Write.
+func (b *BodyFile) Skip() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.skipped, b.limit = true, 0
+}
+
 func (b *BodyFile) Close() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -313,7 +323,7 @@ func (b *BodyFile) Ref() *BodyRef {
 	if b.total == 0 {
 		return nil
 	}
-	return &BodyRef{File: b.name, Stored: b.stored, Total: b.total}
+	return &BodyRef{File: b.name, Stored: b.stored, Total: b.total, Skipped: b.skipped}
 }
 
 func (b *BodyFile) Total() int64 {

@@ -440,6 +440,13 @@ async function bodySection(title, f, part) {
   const ref = f.bodies[part];
   const url = '/api/sessions/' + S.sid + '/flows/' + f.id + '/body/' + part;
   const sec = el('section', {});
+  if (ref.skipped) {
+    const h = (part === 'req' ? f.reqHeaders : f.resHeaders) || {};
+    const ct = Object.entries(h).find(([k]) => k.toLowerCase() === 'content-type');
+    sec.append(el('h3', {}, title), el('p', { class: 'muted small' },
+      [ct && ct[1][0], bytes(ref.total), 'not saved: this type is skipped (SKIP_BODIES)'].filter(Boolean).join(' · ')));
+    return sec;
+  }
   const view = el('div', {});
   let r, buf;
   try { r = await api(url); buf = new Uint8Array(await r.arrayBuffer()); }
