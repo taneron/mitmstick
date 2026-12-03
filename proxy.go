@@ -401,6 +401,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	reqBody := sess.Body(f.ID, "req", p.cfg.BodyLimit)
+	if p.cfg.skipBody(r.Header.Get("Content-Type")) {
+		reqBody.Skip()
+	}
 	isWS := isWebSocket(r.Header)
 	// Go where the app was going, not where DNS says. Upstream TLS uses the client's
 	// SNI (or the Host name if it sent none).
@@ -462,6 +465,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(resp.StatusCode)
 
 	resBody := sess.Body(f.ID, "res", p.cfg.BodyLimit)
+	if p.cfg.skipBody(f.CType) {
+		resBody.Skip()
+	}
 	cerr := copyFlush(w, resp.Body, resBody)
 	for k, vv := range resp.Trailer {
 		h[k] = vv

@@ -22,8 +22,9 @@ type Config struct {
 	HTTPSPort   int
 	ProxyPort   int
 	DNSPort     int
-	BodyLimit   int64 // max stored bytes per HTTP body
-	StreamLimit int64 // max stored bytes per raw TCP/WebSocket direction
+	BodyLimit   int64    // max stored bytes per HTTP body
+	StreamLimit int64    // max stored bytes per raw TCP/WebSocket direction
+	SkipBodies  []string // Content-Type prefixes whose HTTP bodies are counted but never stored
 	MaxMinutes  int
 	Socks       string // SOCKS5 uplink used when the stick has no default route (ssh -R)
 	DNSUpstream string // where intercepted DNS queries go; empty = dnsmasq on the hotspot IP
@@ -43,6 +44,7 @@ func loadConfig() Config {
 		DNSPort:     envInt("DNS_PORT", 9053),
 		BodyLimit:   int64(envInt("BODY_LIMIT_MB", 4)) << 20,
 		StreamLimit: int64(envInt("STREAM_LIMIT_KB", 512)) << 10,
+		SkipBodies:  skipList(env("SKIP_BODIES", "video/,audio/")),
 		MaxMinutes:  envInt("MAX_MINUTES", 240),
 		Socks:       env("UPSTREAM_SOCKS", "127.0.0.1:1080"),
 		DNSUpstream: os.Getenv("DNS_UPSTREAM"),
@@ -56,6 +58,28 @@ func loadConfig() Config {
 		}
 	}
 	return c
+}
+
+// skipList parses SKIP_BODIES: comma-separated Content-Type prefixes, "none" keeps everything.
+func skipList(v string) []string {
+	var out []string
+	for _, s := range strings.Split(strings.ToLower(v), ",") {
+		if s = strings.TrimSpace(s); s != "" && s != "none" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// skipBody reports whether a body with this Content-Type should not be stored.
+func (c Config) skipBody(ctype string) bool {
+	ctype = strings.ToLower(strings.TrimSpace(ctype))
+	for _, p := range c.SkipBodies {
+		if strings.HasPrefix(ctype, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func env(k, def string) string {

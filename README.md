@@ -167,6 +167,7 @@ TCP through the tunnel to 1.1.1.1. UDP other than DNS doesn't get out.
 | `MDNS_NAME` | `mitmstick` | answered as `<name>.local` over mDNS on the hotspot (and `UI_IFACES`); `off` disables it |
 | `MAX_MINUTES` | `240` | longest capture |
 | `BODY_LIMIT_MB` | `4` | stored bytes per HTTP body (bigger bodies are counted, not kept) |
+| `SKIP_BODIES` | `video/,audio/` | Content-Type prefixes whose HTTP bodies aren't stored (still listed with their size); add `image/` to skip images too, `none` keeps everything |
 | `STREAM_LIMIT_KB` | `512` | stored bytes per direction of raw TCP / WebSocket |
 | `UPSTREAM_SOCKS` | `127.0.0.1:1080` | fallback uplink when there's no default route |
 | `DNS_UPSTREAM` | hotspot dnsmasq | where intercepted DNS goes |

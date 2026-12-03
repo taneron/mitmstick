@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -36,7 +37,7 @@ func (h *harness) setDst(ap netip.AddrPort) { h.dstMu.Lock(); h.dstAP = ap; h.ds
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	dir := t.TempDir()
-	cfg := Config{DataDir: dir, BodyLimit: 1 << 20, StreamLimit: 1 << 16, MaxMinutes: 60}
+	cfg := Config{DataDir: dir, BodyLimit: 1 << 20, StreamLimit: 1 << 16, MaxMinutes: 60, SkipBodies: skipList("video/,audio/")}
 	ca, err := loadOrCreateCA(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -113,6 +114,10 @@ func upstreamHandler(w http.ResponseWriter, r *http.Request) {
 		gz := gzip.NewWriter(w)
 		io.WriteString(gz, `{"secret":"tracking-id-42","proto":"`+r.Proto+`"}`)
 		gz.Close()
+	case "/video":
+		b, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "Video/MP4; codecs=avc1")
+		w.Write(bytes.Repeat(b, 1000))
 	case "/echo":
 		b, _ := io.ReadAll(r.Body)
 		w.Header().Set("Content-Type", "text/plain")
@@ -547,5 +552,61 @@ func TestFailedUpgradeEndsFlow(t *testing.T) {
 	f := h.waitFlow(func(f *Flow) bool { return f.Path == "/switch" })
 	if !strings.HasPrefix(f.Error, "upgrade:") {
 		t.Errorf("flow error = %q", f.Error)
+	}
+}
+
+func TestSkipBodiesCountsButDoesNotStore(t *testing.T) {
+	h := newHarness(t)
+	srv := httptest.NewServer(http.HandlerFunc(upstreamHandler))
+	defer srv.Close()
+	h.target(srv)
+
+	// The request body is audio (skipped), the response video (skipped); the
+	// device must still get every byte.
+	resp, err := h.client(true).Post("http://media.example/video", "audio/aac", strings.NewReader("frame"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if len(b) != 5000 {
+		t.Fatalf("client got %d bytes, want 5000", len(b))
+	}
+	f := h.waitFlow(func(f *Flow) bool { return f.URL == "http://media.example/video" })
+	for part, total := range map[string]int64{"req": 5, "res": 5000} {
+		ref := f.Bodies[part]
+		if ref == nil || !ref.Skipped || ref.Stored != 0 || ref.Total != total {
+			t.Errorf("%s ref = %+v, want skipped, 0 stored, %d total", part, ref, total)
+		}
+		if _, err := os.Stat(h.capture.Current().BodyPath(ref)); !os.IsNotExist(err) {
+			t.Errorf("%s body file exists (err=%v)", part, err)
+		}
+	}
+	if f.ResSize != 5000 {
+		t.Errorf("ResSize = %d", f.ResSize)
+	}
+
+	// Other types are still stored.
+	resp, err = h.client(true).Post("http://plain.example/echo", "text/plain", strings.NewReader("abc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	f = h.waitFlow(func(f *Flow) bool { return f.URL == "http://plain.example/echo" })
+	if ref := f.Bodies["res"]; ref == nil || ref.Skipped || ref.Stored != 3 {
+		t.Errorf("echo res ref = %+v", ref)
+	}
+}
+
+func TestSkipList(t *testing.T) {
+	c := Config{SkipBodies: skipList(" Video/ , audio/,, image/png")}
+	for ct, want := range map[string]bool{"video/mp4": true, "AUDIO/mpeg": true, "image/png": true,
+		"image/jpeg": false, "application/json": false, "": false} {
+		if got := c.skipBody(ct); got != want {
+			t.Errorf("skipBody(%q) = %v", ct, got)
+		}
+	}
+	if l := skipList("none"); len(l) != 0 {
+		t.Errorf(`skipList("none") = %v`, l)
 	}
 }
