@@ -70,7 +70,7 @@ Phones join its Wi-Fi, open **`http://mitmstick.local/`**, install its certifica
   </tr>
 </table>
 
-Both pages follow the device's light or dark setting. The screenshots show made-up demo traffic.
+Both pages follow the device's light or dark setting until you flip the switch in the corner. The screenshots show made-up demo traffic.
 
 ## Install
 
@@ -208,8 +208,10 @@ go build -o /tmp/mitmstick . && WIFI_IFACE=lo0 NO_FIREWALL=1 DATA_DIR=/tmp/mitms
   HTTP_PORT=8080 HTTPS_PORT=8443 PROXY_PORT=19080 DNS_PORT=19053 UI_PASSWORD= /tmp/mitmstick
 ```
 
-The UI is plain HTML, CSS and JavaScript in `web/`, embedded into the binary. It uses the Red Hat Display,
-Text and Mono typefaces (SIL Open Font License, `web/fonts/OFL.txt`), served from the stick so the pages work offline.
+The UI is plain HTML, CSS and JavaScript in `web/`, embedded into the binary. Text is set in
+[Alpha Lyrae](https://github.com/vegaprotocol/alpha-lyrae) (SIL Open Font License, `web/fonts/OFL.txt`), served from the stick
+so the pages work offline, with the system's monospace font for labels and data. The logo, wordmark and dot texture
+come from `scripts/logo.py`, `scripts/wordmark.py` and `scripts/halftone.py`.
 
 | File | |
 |---|---|
