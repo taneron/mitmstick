@@ -3,12 +3,12 @@
 #   ssh user@192.168.5.1 'sudo bash -s' < scripts/selftest.sh
 #
 # A fake "phone" lives in a network namespace behind a veth pair, and a second
-# stickmitm instance (own ports, own nftables table, temp data dir) treats that veth
+# mitmstick instance (own ports, own nftables table, temp data dir) treats that veth
 # like the Wi-Fi hotspot. Exercises the real kernel path: nftables DNAT,
 # SO_ORIGINAL_DST, DNS interception, TLS interception, plain HTTP, the port guard,
 # and timed-capture stop. The production service on wlan0 is not touched.
 set -euo pipefail
-BIN=${BIN:-/usr/local/bin/stickmitm}
+BIN=${BIN:-/usr/local/bin/mitmstick}
 NS=smphone
 DIR=$(mktemp -d)
 PID=
@@ -37,14 +37,14 @@ mkdir -p /etc/netns/$NS
 echo "nameserver 10.77.0.1" > /etc/netns/$NS/resolv.conf
 phone() { ip netns exec $NS "$@"; }
 
-WIFI_IFACE=smtest0 DATA_DIR="$DIR" NFT_TABLE=stickmitm_selftest UI_PASSWORD=selftest \
+WIFI_IFACE=smtest0 DATA_DIR="$DIR" NFT_TABLE=mitmstick_selftest UI_PASSWORD=selftest MDNS_NAME=off \
 HTTP_PORT=18080 HTTPS_PORT=18443 PROXY_PORT=19080 DNS_PORT=19053 \
 DNS_UPSTREAM=127.0.0.1:53 "$BIN" >"$DIR/log" 2>&1 &
 PID=$!
 for i in $(seq 50); do curl -sf -o /dev/null http://127.0.0.1:18080/ && break; sleep 0.2; done
 
-API="curl -sf -u x:selftest -H X-Stickmitm:1"
-echo "stickmitm self-test ($($BIN -version))"
+API="curl -sf -u x:selftest -H X-Mitmstick:1"
+echo "mitmstick self-test ($($BIN -version))"
 
 phone curl -sf -o "$DIR/ca.pem" http://10.77.0.1:18080/ca.pem && grep -q "BEGIN CERTIFICATE" "$DIR/ca.pem" \
   && ok "phone downloads the CA from the install page" || bad "CA download"

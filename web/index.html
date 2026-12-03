@@ -2,18 +2,36 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>stickmitm · install certificate</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#09090a" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f3f2ee" media="(prefers-color-scheme: light)">
+<title>mitmstick · install certificate</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/logo.svg">
+<link rel="preload" href="/static/fonts/RedHatDisplay.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="landing">
 <main class="narrow">
-  <header class="brand">
-    <span class="logo" aria-hidden="true"></span>
-    <div>
-      <h1>stickmitm</h1>
-      <p class="muted">Inspect what apps on this device send, over this Wi-Fi only.</p>
-    </div>
+  <nav class="nav">
+    <a class="brand" href="/">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#0b0b0c"/><path d="M14 45V20l18 20.5L50 20v25" fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="41" r="7.5" fill="#ee0000" stroke="#0b0b0c" stroke-width="3"/></svg>
+      <span class="wordmark"><b>mitm</b>stick</span>
+    </a>
+    <span class="spacer"></span>
+    <a class="btn sm" href="/app">Dashboard <span class="arr">→</span></a>
+  </nav>
+
+  <header class="hero">
+    <span class="tag">Wi-Fi HTTPS inspector</span>
+    <h1>See what your apps <em>really</em> send<span class="dot">.</span></h1>
+    <p class="lede">Install this stick's certificate on the device, then start a capture in the dashboard.
+      Only traffic on <b>this Wi-Fi</b> is inspected, and only while a capture runs.</p>
+    <p class="addr">
+      {{if .LocalName}}<span><span class="muted">open</span> <b>http://{{.LocalName}}/</b></span><span class="sep">/</span>{{end}}
+      <span><b>http://{{.IP}}/</b></span>
+    </p>
   </header>
 
   <section class="card trust" id="trust" data-state="checking">
@@ -24,14 +42,14 @@
       <strong class="t-no">This device doesn't trust the stick yet.</strong>
       <p class="muted small t-no">Install the certificate below, then reload this page.</p>
       <p class="small t-no"><b>iPhone with the profile already installed?</b> Then the trust switch is still off:
-        Settings → General → About → Certificate Trust Settings (step 3 below).</p>
+        Settings → General → About → Certificate Trust Settings (step 03 under iPhone below).</p>
       <p class="muted small t-yes">HTTPS from apps that use the system trust store can now be decrypted while a capture runs.</p>
     </div>
   </section>
 
   <section class="card">
-    <h2>iPhone / iPad</h2>
-    <a class="btn primary" href="/ca.mobileconfig">Download profile</a>
+    <div class="card-head"><span class="num">01</span><h2>iPhone / iPad</h2></div>
+    <a class="btn primary" href="/ca.mobileconfig">Download profile <span class="arr">→</span></a>
     <ol class="steps">
       <li>Open this page in <b>Safari</b>, tap <i>Download profile</i>, then <i>Allow</i>.</li>
       <li><b>Settings → Profile Downloaded → Install</b> (enter your passcode). It says <i>Not signed</i>: that's expected.</li>
@@ -45,11 +63,11 @@
   </section>
 
   <section class="card">
-    <h2>Android</h2>
-    <a class="btn primary" href="/ca.crt">Download certificate</a>
+    <div class="card-head"><span class="num">02</span><h2>Android</h2></div>
+    <a class="btn primary" href="/ca.crt">Download certificate <span class="arr">→</span></a>
     <ol class="steps">
       <li>Tap <i>Download certificate</i>.</li>
-      <li><b>Settings → Security &amp; privacy → More security settings → Encryption &amp; credentials → Install a certificate → CA certificate</b> → <i>Install anyway</i> → pick <code>stickmitm-ca.crt</code>.</li>
+      <li><b>Settings → Security &amp; privacy → More security settings → Encryption &amp; credentials → Install a certificate → CA certificate</b> → <i>Install anyway</i> → pick <code>mitmstick-ca.crt</code>.</li>
     </ol>
     <p class="note"><b>Heads-up:</b> since Android 7, apps ignore certificates you install yourself unless the app opts in.
       Chrome trusts it; most apps won't. You'll still see which servers an app contacts (DNS and TLS server names),
@@ -57,24 +75,26 @@
   </section>
 
   <section class="card">
-    <h2>Computer</h2>
+    <div class="card-head"><span class="num">03</span><h2>Computer</h2></div>
     <a class="btn" href="/ca.pem">Download PEM</a>
     <a class="btn" href="/ca.crt">Download DER (.crt)</a>
     <p class="muted small">macOS: open the file, then in Keychain Access set it to <i>Always Trust</i>.</p>
   </section>
 
   <section class="card">
-    <h2>Check the certificate</h2>
+    <div class="card-head"><span class="num">04</span><h2>Check the certificate</h2></div>
     <p class="small">Compare this fingerprint with the one in your settings after installing:</p>
     <p class="mono fp">SHA-256 {{.Fingerprint}}</p>
     <p class="muted small">{{.CAName}} · valid until {{.NotAfter}}. The private key never leaves the stick.</p>
   </section>
 
-  <p class="center">
-    <a class="btn primary wide" href="/app">Open dashboard</a><br>
-    <a class="small muted" href="{{.HTTPSApp}}">or over HTTPS (needs the certificate)</a>
-  </p>
-  <p class="center muted small">stickmitm {{.Version}}</p>
+  <section class="cta">
+    <span class="tag">Ready?</span>
+    <h2>Start a capture.</h2>
+    <a class="btn primary wide" href="/app">Open dashboard <span class="arr">→</span></a>
+    <span class="sub"><a href="{{.HTTPSApp}}">or over HTTPS</a> (needs the certificate)</span>
+  </section>
+  <p class="foot"><span>mitmstick {{.Version}}</span><span>Your traffic stays on the stick</span></p>
 </main>
 <img id="probe" alt="" width="1" height="1" hidden>
 <script>

@@ -32,12 +32,13 @@ type Web struct {
 	capture *Capture
 	up      *Upstream
 	wifiIP  netip.Addr
+	local   string // e.g. "mitmstick.local" when the mDNS responder runs, else ""
 	started time.Time
 	landing *template.Template
 }
 
-func newWeb(cfg Config, ca *CA, st *Store, c *Capture, up *Upstream, wifiIP netip.Addr) *Web {
-	return &Web{cfg: cfg, ca: ca, store: st, capture: c, up: up, wifiIP: wifiIP, started: time.Now(),
+func newWeb(cfg Config, ca *CA, st *Store, c *Capture, up *Upstream, wifiIP netip.Addr, local string) *Web {
+	return &Web{cfg: cfg, ca: ca, store: st, capture: c, up: up, wifiIP: wifiIP, local: local, started: time.Now(),
 		landing: template.Must(template.ParseFS(webFS, "web/index.html"))}
 }
 
@@ -45,9 +46,9 @@ func (wb *Web) Handler() http.Handler {
 	mux := http.NewServeMux()
 	// Open to anyone on the hotspot: the CA install page.
 	mux.HandleFunc("GET /{$}", wb.index)
-	mux.HandleFunc("GET /ca.crt", wb.caFile("application/x-x509-ca-cert", "stickmitm-ca.crt", func() []byte { return wb.ca.DER }))
-	mux.HandleFunc("GET /ca.pem", wb.caFile("application/x-pem-file", "stickmitm-ca.pem", wb.ca.PEM))
-	mux.HandleFunc("GET /ca.mobileconfig", wb.caFile("application/x-apple-aspen-config", "stickmitm-ca.mobileconfig", wb.ca.MobileConfig))
+	mux.HandleFunc("GET /ca.crt", wb.caFile("application/x-x509-ca-cert", "mitmstick-ca.crt", func() []byte { return wb.ca.DER }))
+	mux.HandleFunc("GET /ca.pem", wb.caFile("application/x-pem-file", "mitmstick-ca.pem", wb.ca.PEM))
+	mux.HandleFunc("GET /ca.mobileconfig", wb.caFile("application/x-apple-aspen-config", "mitmstick-ca.mobileconfig", wb.ca.MobileConfig))
 	mux.HandleFunc("GET /trust-check.svg", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/svg+xml")
 		w.Header().Set("Cache-Control", "no-store")
@@ -106,14 +107,14 @@ func (wb *Web) auth(h http.Handler) http.Handler {
 		if wb.cfg.UIPassword != "" {
 			_, pw, ok := r.BasicAuth()
 			if !ok || subtle.ConstantTimeCompare([]byte(pw), []byte(wb.cfg.UIPassword)) != 1 {
-				w.Header().Set("WWW-Authenticate", `Basic realm="stickmitm", charset="UTF-8"`)
+				w.Header().Set("WWW-Authenticate", `Basic realm="mitmstick", charset="UTF-8"`)
 				http.Error(w, "password required (user name: anything)", http.StatusUnauthorized)
 				return
 			}
 		}
 		// Custom header = CORS preflight for cross-site requests, which we never answer.
-		if r.Method != http.MethodGet && r.Header.Get("X-Stickmitm") != "1" {
-			http.Error(w, "missing X-Stickmitm header", http.StatusForbidden)
+		if r.Method != http.MethodGet && r.Header.Get("X-Mitmstick") != "1" {
+			http.Error(w, "missing X-Mitmstick header", http.StatusForbidden)
 			return
 		}
 		h.ServeHTTP(w, r)
@@ -129,8 +130,18 @@ func (wb *Web) index(w http.ResponseWriter, r *http.Request) {
 		"NotAfter":    wb.ca.Cert.NotAfter.Format("2006-01-02"),
 		"HTTPSCheck":  "https://" + hostPort(wb.wifiIP.String(), wb.cfg.HTTPSPort, 443) + "/trust-check.svg",
 		"HTTPSApp":    "https://" + hostPort(wb.wifiIP.String(), wb.cfg.HTTPSPort, 443) + "/app",
+		"IP":          hostPort(wb.wifiIP.String(), wb.cfg.HTTPPort, 80),
+		"LocalName":   localHost(wb.local, wb.cfg.HTTPPort),
 		"Version":     version,
 	})
+}
+
+// localHost is the mDNS name with the UI port, or "" when there is no name.
+func localHost(name string, port int) string {
+	if name == "" {
+		return ""
+	}
+	return hostPort(name, port, 80)
 }
 
 func hostPort(host string, port, def int) string {
@@ -452,8 +463,8 @@ func keys(m map[string]bool) []string {
 // har streams an HTTP Archive (HAR 1.2) entry by entry to keep memory low.
 func (wb *Web) har(w http.ResponseWriter, r *http.Request, s *Session) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Content-Disposition", `attachment; filename="stickmitm-`+s.Meta().ID+`.har"`)
-	io.WriteString(w, `{"log":{"version":"1.2","creator":{"name":"stickmitm","version":"`+version+`"},"entries":[`)
+	w.Header().Set("Content-Disposition", `attachment; filename="mitmstick-`+s.Meta().ID+`.har"`)
+	io.WriteString(w, `{"log":{"version":"1.2","creator":{"name":"mitmstick","version":"`+version+`"},"entries":[`)
 	first := true
 	full, done := s.FullFlows()
 	defer done()
@@ -542,7 +553,7 @@ func harText(m map[string]any, data []byte) {
 
 func (wb *Web) zip(w http.ResponseWriter, r *http.Request, s *Session) {
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="stickmitm-`+s.Meta().ID+`.zip"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="mitmstick-`+s.Meta().ID+`.zip"`)
 	zw := zip.NewWriter(w)
 	defer zw.Close()
 	filepath.WalkDir(s.dir, func(path string, d fs.DirEntry, err error) error {

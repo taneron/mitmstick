@@ -369,7 +369,7 @@ func (p *Proxy) recordNoRequest(meta *connMeta) {
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	meta, _ := r.Context().Value(ctxKey{}).(*connMeta)
 	if meta == nil {
-		http.Error(w, "stickmitm: no connection metadata", http.StatusInternalServerError)
+		http.Error(w, "mitmstick: no connection metadata", http.StatusInternalServerError)
 		return
 	}
 	meta.requests.Add(1)
@@ -434,7 +434,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.ReqSize = reqBody.Total()
 		f.Bodies = bodies("req", reqBody.Ref())
 		sess.Put(f)
-		http.Error(w, "stickmitm: "+err.Error(), http.StatusBadGateway)
+		http.Error(w, "mitmstick: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
@@ -495,7 +495,7 @@ func (p *Proxy) upgrade(w http.ResponseWriter, sess *Session, resp *http.Respons
 	hj, ok2 := w.(http.Hijacker)
 	if !ok || !ok2 {
 		fail("cannot upgrade this connection")
-		http.Error(w, "stickmitm: cannot upgrade this connection", http.StatusBadGateway)
+		http.Error(w, "mitmstick: cannot upgrade this connection", http.StatusBadGateway)
 		return
 	}
 	cc, brw, err := hj.Hijack()

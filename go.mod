@@ -1,4 +1,4 @@
-module github.com/taneron/stickmitm
+module github.com/taneron/mitmstick
 
 go 1.27.4
 

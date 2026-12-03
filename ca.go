@@ -80,7 +80,7 @@ func createCA(certPath, keyPath string) error {
 	ski := sha1.Sum(pub)
 	tmpl := &x509.Certificate{
 		SerialNumber:          randSerial(),
-		Subject:               pkix.Name{CommonName: fmt.Sprintf("stickmitm CA %s %s", host, now.Format("2006-01-02")), Organization: []string{"stickmitm"}},
+		Subject:               pkix.Name{CommonName: fmt.Sprintf("mitmstick CA %s %s", host, now.Format("2006-01-02")), Organization: []string{"mitmstick"}},
 		NotBefore:             now.Add(-48 * time.Hour),
 		NotAfter:              now.AddDate(10, 0, 0),
 		IsCA:                  true,
@@ -121,7 +121,7 @@ func (ca *CA) Leaf(name string) (*tls.Certificate, error) {
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:   randSerial(),
-		Subject:        pkix.Name{CommonName: name, Organization: []string{"stickmitm"}},
+		Subject:        pkix.Name{CommonName: name, Organization: []string{"mitmstick"}},
 		NotBefore:      now.Add(-7 * 24 * time.Hour),
 		NotAfter:       now.Add(365 * 24 * time.Hour), // < 398 days total, which iOS accepts
 		KeyUsage:       x509.KeyUsageDigitalSignature,
@@ -191,11 +191,11 @@ func (ca *CA) MobileConfig() []byte {
 	<array>
 		<dict>
 			<key>PayloadCertificateFileName</key>
-			<string>stickmitm-ca.cer</string>
+			<string>mitmstick-ca.cer</string>
 			<key>PayloadContent</key>
 			<data>%s</data>
 			<key>PayloadDescription</key>
-			<string>Root certificate of your stickmitm proxy</string>
+			<string>Root certificate of your mitmstick proxy</string>
 			<key>PayloadDisplayName</key>
 			<string>%s</string>
 			<key>PayloadIdentifier</key>
@@ -209,11 +209,11 @@ func (ca *CA) MobileConfig() []byte {
 		</dict>
 	</array>
 	<key>PayloadDescription</key>
-	<string>Lets the stickmitm Wi-Fi proxy decrypt HTTPS traffic from this device. Remove it when you are done.</string>
+	<string>Lets the mitmstick Wi-Fi proxy decrypt HTTPS traffic from this device. Remove it when you are done.</string>
 	<key>PayloadDisplayName</key>
 	<string>%s</string>
 	<key>PayloadIdentifier</key>
-	<string>dev.stickmitm.ca.%s</string>
+	<string>dev.mitmstick.ca.%s</string>
 	<key>PayloadRemovalDisallowed</key>
 	<false/>
 	<key>PayloadType</key>

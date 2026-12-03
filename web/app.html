@@ -3,14 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>stickmitm</title>
+<meta name="color-scheme" content="light dark">
+<title>mitmstick</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div class="app">
   <div class="topbar">
-    <a class="brand" href="/" title="Certificate install page" style="text-decoration:none;color:inherit">
-      <span class="logo" aria-hidden="true"></span><h1>stickmitm</h1>
+    <a class="brand" href="/" title="Certificate install page">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#0b0b0c"/><path d="M14 45V20l18 20.5L50 20v25" fill="none" stroke="#fff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="32" cy="41" r="7.5" fill="#ee0000" stroke="#0b0b0c" stroke-width="3"/></svg>
+      <h1 class="wordmark"><b>mitm</b>stick</h1>
     </a>
     <div class="pills">
       <span class="pill" id="p-capture"><span class="d"></span><span>…</span></span>
@@ -71,7 +74,7 @@ function el(tag, attrs, ...kids) {
   return e;
 }
 async function api(path, opts = {}) {
-  opts.headers = Object.assign({ 'X-Stickmitm': '1' }, opts.headers || {});
+  opts.headers = Object.assign({ 'X-Mitmstick': '1' }, opts.headers || {});
   if (opts.json) { opts.body = JSON.stringify(opts.json); opts.headers['Content-Type'] = 'application/json'; opts.method = opts.method || 'POST'; }
   const r = await fetch(path, opts);
   if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
@@ -136,6 +139,7 @@ function renderControl() {
   if (key === controlKey) { const cd = c.querySelector('.countdown'); if (cd) cd.textContent = remaining(); return; }
   controlKey = key;
   c.replaceChildren();
+  c.classList.toggle('recording', st.capture.active);
   if (st.capture.active) {
     const who = st.capture.clients && st.capture.clients.length ? st.capture.clients.join(', ') : 'all devices on the hotspot';
     c.append(
@@ -145,7 +149,7 @@ function renderControl() {
       el('button', { class: 'btn', onclick: () => act('/api/capture/extend', { minutes: 15 }) }, '+15 min'),
       el('button', { class: 'btn rec', onclick: () => act('/api/capture/stop', {}) }, 'Stop'),
       el('p', { class: 'tip' }, 'Force-quit and reopen the app you are investigating so it opens fresh connections. Turn off mobile data on the phone so the app can\'t go around the Wi-Fi.'),
-      st.capture.lowDisk ? el('p', { class: 'callout err' }, 'The stick is almost out of disk space: requests are still listed, but their bodies are no longer saved. The capture stops by itself if space runs out. Delete old sessions to free space.') : null,
+      st.capture.lowDisk ? el('p', { class: 'callout err' }, 'The stick is almost out of disk space: requests are still listed, but their bodies are no longer saved. The capture stops by itself if space runs out. Delete old sessions to free space.') : '',
     );
     return;
   }
@@ -158,7 +162,7 @@ function renderControl() {
     clients.append(el('label', { title: cl.mac }, cb, cl.hostname ? cl.hostname + ' ' : '', el('span', { class: 'mono muted' }, cl.ip)));
   }
   c.append(
-    el('button', { class: 'btn primary', onclick: start }, 'Start capture'),
+    el('button', { class: 'btn primary', onclick: start }, el('span', { class: 'rd' }), 'Start capture'),
     sel, clients,
     el('p', { class: 'tip' }, 'Nothing is intercepted until you start. Pick devices to limit the capture (none ticked = everyone on the hotspot). It stops by itself when the time is up.'),
   );
@@ -258,7 +262,7 @@ function trustHint() {
   h.hidden = !(refused >= 3 && decrypted === 0);
   if (!h.hidden) h.replaceChildren(
     el('b', {}, refused + ' HTTPS connections refused the stick\'s certificate and none were decrypted. '),
-    'The phone probably doesn\'t trust it yet. On iPhone: Settings → General → About → Certificate Trust Settings → switch on the stickmitm CA (installing the profile alone is not enough). ',
+    'The phone probably doesn\'t trust it yet. On iPhone: Settings → General → About → Certificate Trust Settings → switch on the mitmstick CA (installing the profile alone is not enough). ',
     'Android apps ignore user certificates, see the ', el('a', { href: '/' }, 'install page'), '.');
 }
 function badge(f) {
@@ -307,6 +311,7 @@ function upsertRow(f) {
   const tr = rowFor(f);
   tr.hidden = !matches(f);
   const old = S.rows.get(f.id);
+  if (!old) tr.classList.add('new');
   if (old) old.replaceWith(tr);
   else if (f.id > S.maxRow) list.firstElementChild.after(tr); // newest first, right under the header
   else {
@@ -467,7 +472,7 @@ async function bodySection(title, f, part) {
   sec.append(el('h3', {}, title, seg, el('span', { class: 'spacer' }),
     el('a', { class: 'btn sm', href: url + '?download=1' }, 'Download')),
     el('p', { class: 'muted small', style: 'margin:0 0 6px' }, meta.filter(Boolean).join(' · ')),
-    decErr ? el('p', { class: 'callout', style: 'margin-bottom:6px' }, 'Could not fully decompress: ' + decErr) : null,
+    decErr ? el('p', { class: 'callout', style: 'margin-bottom:6px' }, 'Could not fully decompress: ' + decErr) : '',
     view);
   return sec;
 }
