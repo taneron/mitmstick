@@ -1,0 +1,94 @@
+---
+import { REPO as repo, OPENSTICK } from "../data/site";
+---
+
+<section class="sec wrap" id="platforms">
+  <div class="sec-head">
+    <span class="prompt">platforms</span>
+    <h2>One stick today. Your Pi and your router next.</h2>
+    <p>The proxy is a single Linux binary, so it doesn't have to live on a 4G dongle. Builds for the Raspberry Pi and for OpenWrt routers are in the works.</p>
+  </div>
+
+  <ul class="plats">
+    <li class="plat now">
+      <svg class="diagram" viewBox="0 0 240 150" aria-hidden="true">
+        <rect class="box sig" x="30" y="55" width="150" height="40" rx="8" />
+        <rect class="box" x="180" y="63" width="34" height="24" rx="2" />
+        <rect x="190" y="68" width="5" height="4" fill="var(--line-2)" /><rect x="190" y="78" width="5" height="4" fill="var(--line-2)" />
+        <image href="/logo.svg" x="42" y="63" width="24" height="24" style="image-rendering:pixelated" />
+        <text x="76" y="80" font-size="13" class="t-hi">UZ801</text>
+        <circle class="led" cx="166" cy="66" r="3" fill="var(--sig)" />
+        <path class="air air-0" d="M105 44 a14 14 0 0 1 20 0" fill="none" stroke="var(--sig)" stroke-width="1.5" />
+        <path class="air air-1" d="M99 37 a22 22 0 0 1 32 0" fill="none" stroke="var(--sig)" stroke-width="1.5" />
+        <text x="30" y="128" font-size="11">4G USB stick, Debian</text>
+      </svg>
+      <div class="status mono"><span class="dot"></span>Available now</div>
+      <h3>OpenStick</h3>
+      <p>The UZ801 4G dongle flashed with <a href={OPENSTICK}>openstick-setup</a>. Hotspot, LTE uplink and proxy in one thumb-sized stick. No SIM? Use your laptop as the uplink over USB.</p>
+    </li>
+
+    <li class="plat soon anim">
+      <svg class="diagram" viewBox="0 0 240 150" aria-hidden="true">
+        <defs><clipPath id="clip-pi"><rect x="20" y="16" width="200" height="118" /></clipPath></defs>
+        <rect class="box ghost" x="30" y="24" width="170" height="104" rx="6" />
+        {Array.from({ length: 20 }, (_, i) => <rect x={44 + i * 7} y="30" width="4" height="4" fill="var(--line-2)" />)}
+        {Array.from({ length: 20 }, (_, i) => <rect x={44 + i * 7} y="37" width="4" height="4" fill="var(--line-2)" />)}
+        <rect class="box ghost" x="78" y="62" width="40" height="40" rx="2" />
+        <rect class="box ghost" x="200" y="38" width="28" height="22" rx="1" />
+        <rect class="box ghost" x="200" y="66" width="28" height="22" rx="1" />
+        <rect class="box ghost" x="196" y="94" width="32" height="26" rx="1" />
+        <text x="84" y="86" font-size="9">SoC</text>
+        <g clip-path="url(#clip-pi)"><g class="scan"><rect x="20" y="-30" width="200" height="30" fill="url(#trail)" /><line x1="20" y1="0" x2="220" y2="0" stroke="var(--sig)" stroke-width="1.5" /></g></g>
+        <defs><linearGradient id="trail" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#10f07f" stop-opacity="0" /><stop offset="1" stop-color="#10f07f" stop-opacity=".18" /></linearGradient></defs>
+      </svg>
+      <div class="status mono"><span class="dot"></span>Coming soon<span class="caret" aria-hidden="true"></span></div>
+      <h3>Raspberry Pi</h3>
+      <p>The Pi's own Wi-Fi as the hotspot, Ethernet or USB tethering as the uplink. A spare Pi on your desk becomes the inspection point.</p>
+    </li>
+
+    <li class="plat soon anim">
+      <svg class="diagram" viewBox="0 0 240 150" aria-hidden="true">
+        <defs><clipPath id="clip-wrt"><rect x="20" y="10" width="200" height="124" /></clipPath></defs>
+        <line x1="62" y1="70" x2="52" y2="18" stroke="var(--line-2)" stroke-width="5" stroke-linecap="round" stroke-dasharray="3 4" />
+        <line x1="178" y1="70" x2="188" y2="18" stroke="var(--line-2)" stroke-width="5" stroke-linecap="round" stroke-dasharray="3 4" />
+        <rect class="box ghost" x="30" y="70" width="180" height="50" rx="6" />
+        {Array.from({ length: 6 }, (_, i) => <circle cx={50 + i * 14} cy="95" r="3" fill="var(--line-2)" />)}
+        <text x="146" y="99" font-size="10">OpenWrt</text>
+        <g clip-path="url(#clip-wrt)"><g class="scan"><rect x="20" y="-30" width="200" height="30" fill="url(#trail)" /><line x1="20" y1="0" x2="220" y2="0" stroke="var(--sig)" stroke-width="1.5" /></g></g>
+      </svg>
+      <div class="status mono"><span class="dot"></span>Coming soon<span class="caret" aria-hidden="true"></span></div>
+      <h3>OpenWrt</h3>
+      <p>A package for travel routers and home routers, so the router you already own can show what your devices send.</p>
+    </li>
+  </ul>
+
+  <p class="watch">Want to know when they land? <a href={repo}>Watch the repository on GitHub</a>.</p>
+</section>
+
+<style>
+  .plats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border-top: 1px solid var(--line-2); border-left: 1px solid var(--line); }
+  .plat { padding: 22px 24px 30px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); display: grid; gap: 10px; align-content: start; }
+  .plat .diagram { margin-bottom: 6px; }
+  .plat h3 { font-size: 30px; }
+  .plat p { color: var(--muted); font-size: 15.5px; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  .now .status { color: var(--sig); }
+  .now .dot { background: var(--sig); box-shadow: 0 0 0 3px rgb(16 240 127 / .2); }
+  .soon .status { color: var(--warn); }
+  .soon .dot { border: 1.5px solid var(--warn); }
+  .soon .caret { background: var(--warn); width: 7px; height: 12px; }
+  .ghost { stroke-dasharray: 4 4; stroke: var(--line-2); }
+  .scan { transform: translateY(-40px); }
+  .anim.run .scan { animation: scan 3.2s cubic-bezier(.4, 0, .6, 1) infinite; }
+  .plat:nth-child(3).anim.run .scan { animation-delay: -1.6s; }
+  @keyframes scan { 0% { transform: translateY(10px); } 100% { transform: translateY(150px); } }
+  .led { animation: blink 1.2s steps(1) infinite; }
+  .air { animation: air 1.6s ease-out infinite; }
+  .air-1 { animation-delay: .3s; }
+  @keyframes air { 0% { opacity: .1; } 30% { opacity: 1; } 100% { opacity: .1; } }
+  @media (prefers-reduced-motion: reduce) { .led, .air { animation: none; } }
+  .watch { margin-top: 24px; color: var(--muted); font-size: 15.5px; }
+  @media (max-width: 900px) { .plats { grid-template-columns: 1fr; } .plat { grid-template-columns: minmax(0, 260px) minmax(0, 1fr); column-gap: 28px; } .plat .diagram { grid-row: span 4; } }
+  @media (max-width: 560px) { .plat { grid-template-columns: 1fr; } .plat .diagram { grid-row: auto; max-width: 320px; } }
+</style>

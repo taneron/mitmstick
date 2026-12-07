@@ -1,0 +1,74 @@
+---
+// The terminal replays once each time it scrolls into view: commands type, output appears after.
+type Line = { cmd?: string; out?: string; tone?: "ok" | "faint" | "hi" };
+const lines: Line[] = [
+  { cmd: "./deploy.sh" },
+  { out: "building mitmstick d933161 (linux/arm64)" },
+  { out: "created /etc/mitmstick.env with a random dashboard password" },
+  { out: "mitmstick: active (d933161)" },
+  { out: "join the hotspot, then open  http://mitmstick.local/  (or http://192.168.4.1/)", tone: "hi" },
+  { out: "dashboard: http://192.168.4.1/app", tone: "hi" },
+  { out: "dashboard password: Qm7xR2pLk9VwT4sN", tone: "hi" },
+  { cmd: "ssh user@192.168.5.1 'sudo bash -s' < scripts/selftest.sh" },
+  { out: "  ok    HTTPS through the proxy with the stick CA (DNS + TLS + DNAT)", tone: "ok" },
+  { out: "  ok    client without the CA rejects the certificate", tone: "ok" },
+  { out: "  ok    rejected handshake recorded", tone: "ok" },
+  { out: "  ok    no interception after stop", tone: "ok" },
+  { out: "13 passed, 0 failed", tone: "hi" },
+];
+// Timeline: commands take 45 ms per character, output lines 120 ms apart.
+let t = 0.4;
+const timed = lines.map((l) => {
+  const start = t;
+  const dur = l.cmd ? Math.max(0.5, l.cmd.length * 0.045) : 0;
+  t += l.cmd ? dur + 0.5 : 0.12;
+  return { ...l, start, dur, chars: l.cmd?.length ?? 0 };
+});
+---
+
+<section class="sec wrap" id="install">
+  <div class="sec-head">
+    <span class="prompt">install</span>
+    <h2>Set it up.</h2>
+    <p>You need Go on your computer and SSH to the stick over its USB link. The deploy script builds for arm64, installs the service and prints a fresh dashboard password. Run it again to upgrade.</p>
+  </div>
+
+  <div class="term anim">
+    <div class="term-bar mono"><span>~/mitmstick</span><span class="faint">user@192.168.5.1</span></div>
+    <pre class="mono"><code>{timed.map((l) =>
+      l.cmd ? (
+        <span class="ln cmd" style={`--d:${l.start}s;--t:${l.dur}s;--n:${l.chars}`}><span class="ps">$ </span><span class="typed">{l.cmd}</span></span>
+      ) : (
+        <span class={`ln out ${l.tone ?? ""}`} style={`--d:${l.start}s`}>{l.out}</span>
+      )
+    )}<span class="ln" style={`--d:${t}s`}><span class="ps">$ </span><span class="caret"></span></span></code></pre>
+  </div>
+
+  <ol class="after">
+    <li>On the phone, join the stick's Wi-Fi and open <code>http://mitmstick.local/</code> (or <code>http://192.168.4.1/</code>) to install the certificate.</li>
+    <li>On any device on the hotspot, open <code>/app</code>, sign in with the password, and start a capture.</li>
+    <li>When you're done, remove the certificate from the phone.</li>
+  </ol>
+</section>
+
+<style>
+  .term { border: 1px solid var(--line-2); max-width: 900px; }
+  .term-bar { display: flex; justify-content: space-between; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+  .term-bar .faint { color: var(--faint); }
+  pre { margin: 0; padding: 18px 16px 22px; overflow-x: auto; font-size: 13px; line-height: 1.75; }
+  pre code { background: none; padding: 0; font-size: inherit; }
+  .ln { display: block; white-space: pre; }
+  .ps { color: var(--sig); }
+  .cmd .typed { color: var(--text); }
+  .out { color: var(--muted); }
+  .out.ok { color: var(--sig); }
+  .out.hi { color: var(--text); }
+
+  .anim.run .ln { animation: t-show 0s linear var(--d) both; }
+  .anim.run .typed { display: inline-block; vertical-align: bottom; animation: t-type var(--t) steps(var(--n), end) var(--d) both; }
+  @keyframes t-show { from { visibility: hidden; } to { visibility: visible; } }
+  @keyframes t-type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+
+  .after { margin: 28px 0 0; padding: 0 0 0 1.4em; color: var(--muted); display: grid; gap: 8px; max-width: 70ch; }
+  .after li::marker { color: var(--sig); font-family: var(--mono); font-size: 13px; }
+</style>

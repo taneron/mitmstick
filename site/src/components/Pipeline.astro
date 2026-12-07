@@ -1,0 +1,211 @@
+---
+import { keyframes, delay, travel, timings, type Pt } from "../lib/anim";
+
+// One packet per route, one route per SLOT. Boxes light up the moment a packet reaches them, and the
+// caption list below highlights the route that is playing.
+const SLOT = 3.4;
+const SPEED = 360;
+const ENTRY: Pt[] = [[64, 210], [200, 210], [370, 210], [440, 210]];
+const TLS: Pt[] = [...ENTRY, [440, 130], [500, 130], [690, 130], [750, 130]];
+
+type Route = { id: string; label: string; tone: "sig" | "rec" | "cyan" | "warn" | "info"; pts: Pt[]; hits: [node: string, pointIndex: number][]; title: string; text: string };
+const routes: Route[] = [
+  {
+    id: "dns", label: "DNS", tone: "cyan",
+    pts: [[64, 210], [175, 210], [175, 70], [200, 70], [285, 70]],
+    hits: [["gate", 1], ["dns", 3]],
+    title: "DNS lookups",
+    text: "Port 53 goes to the stick's own forwarder, which logs every question and its answers. Raw connections are later labelled with the name that resolved to their IP.",
+  },
+  {
+    id: "tls", label: "TLS", tone: "sig",
+    pts: [...TLS, [750, 62], [800, 62], [890, 62]],
+    hits: [["gate", 1], ["proxy", 1], ["peek", 3], ["mint", 5], ["hs", 7], ["http", 9]],
+    title: "HTTPS",
+    text: "The proxy reads the server name from the TLS hello, mints a certificate for it signed by the stick's CA, and decrypts HTTP/1.1, HTTP/2 and WebSocket.",
+  },
+  {
+    id: "pin", label: "TLS", tone: "rec",
+    pts: [...TLS, [750, 190], [800, 190], [890, 190]],
+    hits: [["gate", 1], ["proxy", 1], ["peek", 3], ["mint", 5], ["hs", 7], ["pin", 9]],
+    title: "Pinned apps",
+    text: "The app refuses the minted certificate. Nothing is decrypted, but you still see which server it wanted, recorded as TLS ✗.",
+  },
+  {
+    id: "http", label: "HTTP", tone: "info",
+    pts: [...ENTRY, [500, 210], [595, 210]],
+    hits: [["gate", 1], ["proxy", 1], ["peek", 3], ["plain", 4]],
+    title: "Plain HTTP",
+    text: "Unencrypted requests are proxied and recorded as they are.",
+  },
+  {
+    id: "raw", label: "MQTT", tone: "warn",
+    pts: [...ENTRY, [440, 290], [500, 290], [595, 290]],
+    hits: [["gate", 1], ["proxy", 1], ["peek", 3], ["raw", 5]],
+    title: "Everything else",
+    text: "MQTT, custom binary protocols, TLS that isn't HTTP: tunnelled raw, with the bytes in each direction kept.",
+  },
+  {
+    id: "quic", label: "QUIC", tone: "rec",
+    pts: [[64, 210], [175, 210], [175, 350], [200, 350], [250, 350]],
+    hits: [["gate", 1], ["reject", 3]],
+    title: "QUIC and IPv6",
+    text: "UDP 443 and IPv6 are rejected while a capture runs, so apps fall back to TCP over IPv4, which the stick can read. Old connections are reset so apps reconnect through it.",
+  },
+];
+const PERIOD = SLOT * routes.length;
+
+const boxes: Record<string, { x: number; y: number; w: number; h: number; lines: string[]; rec?: boolean }> = {
+  dns: { x: 200, y: 48, w: 170, h: 44, lines: [":9053", "DNS forwarder"], rec: true },
+  proxy: { x: 200, y: 188, w: 170, h: 44, lines: [":9080", "transparent proxy"] },
+  reject: { x: 200, y: 328, w: 170, h: 44, lines: ["udp 443, IPv6", "rejected"] },
+  mint: { x: 500, y: 108, w: 190, h: 44, lines: ["mint cert for the SNI", "signed by the stick CA"] },
+  plain: { x: 500, y: 188, w: 190, h: 44, lines: ["plain HTTP", "proxied"], rec: true },
+  raw: { x: 500, y: 268, w: 190, h: 44, lines: ["raw TCP tunnel", "bytes both ways"], rec: true },
+  http: { x: 800, y: 40, w: 180, h: 44, lines: ["decrypted", "HTTP/1.1, HTTP/2, WS"], rec: true },
+  pin: { x: 800, y: 168, w: 180, h: 44, lines: ["TLS ✗", "server name kept"], rec: true },
+};
+const diamonds: Record<string, { cx: number; cy: number; label: string }> = {
+  peek: { cx: 440, cy: 210, label: "first bytes?" },
+  hs: { cx: 750, cy: 130, label: "handshake ok?" },
+};
+const dpts = (cx: number, cy: number, r = 18) => `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`;
+
+// Static wires: every route drawn once (overlaps are fine, they are the same lines).
+const wire = (pts: Pt[]) => "M" + pts.map((p) => p.join(" ")).join(" L");
+
+const flashes = routes.flatMap((r, ri) => {
+  const ts = timings(r.pts, SPEED);
+  return r.hits.map(([node, idx]) => ({ node, tone: r.tone, at: ri * SLOT + ts[idx] }));
+});
+
+const css = [
+  ...routes.map((r) => keyframes(`p-${r.id}`, PERIOD, travel(r.pts, SPEED, { fade: 0.35 }))),
+  keyframes("p-flash", PERIOD, [[0, "opacity:1"], [0.9, "opacity:0"]]),
+  keyframes("p-cap", PERIOD, [[0, "opacity:1;border-top-color:var(--tone)"], [SLOT - 0.1, "opacity:1;border-top-color:var(--tone)"], [SLOT, "opacity:.45;border-top-color:var(--line)"]]),
+  keyframes("p-cn", PERIOD, [[0, "opacity:1"], [1.3, "opacity:1"], [1.4, "opacity:0"]]),
+].join("");
+
+// The minted certificate's name appears next to the mint box while the TLS packets pass it.
+const tMint = timings(TLS, SPEED)[5];
+const minted = [
+  { cn: "CN=api.weatherly.app", at: 1 * SLOT + tMint },
+  { cn: "CN=gateway.icloud.com", at: 2 * SLOT + tMint },
+];
+
+const toneVar = (t: Route["tone"]) => `var(--${t})`;
+// Outline of the node a packet reaches, as plain data for the template.
+const shapeOf = (node: string): { poly?: string; x?: number; y?: number; w?: number; h?: number } => {
+  if (node === "gate") return { x: 144, y: 40, w: 12, h: 340 };
+  if (node in diamonds) { const d = diamonds[node]; return { poly: dpts(d.cx, d.cy) }; }
+  const b = boxes[node];
+  return { x: b.x, y: b.y, w: b.w, h: b.h };
+};
+---
+
+<section class="sec wrap" id="inside">
+  <div class="sec-head">
+    <span class="prompt">inside-the-stick</span>
+    <h2>Every connection takes one of six paths.</h2>
+    <p>
+      While a capture runs, the stick redirects the phone's traffic to itself with a few nftables rules.
+      Then it looks at the first bytes of each connection and decides what it is.
+    </p>
+  </div>
+
+  <div class="pipe anim">
+    <div class="scroll" tabindex="0" aria-label="Diagram of the six paths, scrollable">
+      <svg class="diagram" viewBox="0 0 1000 400" aria-hidden="true">
+        <!-- phone -->
+        <rect class="box" x="20" y="170" width="44" height="80" rx="8" />
+        <line x1="34" y1="242" x2="50" y2="242" stroke="var(--line-2)" stroke-width="2" stroke-linecap="round" />
+        <text x="42" y="272" text-anchor="middle">phone</text>
+
+        <!-- gate -->
+        <line x1="150" y1="40" x2="150" y2="380" stroke="var(--sig-dim)" stroke-width="2" stroke-dasharray="2 4" />
+        <text x="150" y="26" text-anchor="middle" class="t-hi">nftables</text>
+        <text x="150" y="396" text-anchor="middle" font-size="10">DNAT to the stick</text>
+
+        {routes.map((r) => <path class="wire" d={wire(r.pts)} />)}
+
+        {Object.entries(boxes).map(([id, b]) => (
+          <g>
+            <rect class="box" x={b.x} y={b.y} width={b.w} height={b.h} style={id === "reject" ? "stroke:#5a1d22" : undefined} />
+            <text x={b.x + 12} y={b.y + 19} class={id === "pin" || id === "reject" ? "t-rec" : "t-hi"}>{b.lines[0]}</text>
+            <text x={b.x + 12} y={b.y + 34} font-size="11">{b.lines[1]}</text>
+            {b.rec && <circle cx={b.x + b.w - 12} cy={b.y + 12} r="3.5" fill="var(--rec)" />}
+          </g>
+        ))}
+        {Object.values(diamonds).map((d) => (
+          <g>
+            <polygon class="box" points={dpts(d.cx, d.cy)} />
+            <text x={d.cx - 14} y={d.cy - 24} text-anchor="end" font-size="11">{d.label}</text>
+          </g>
+        ))}
+        {minted.map((m) => (
+          <text x="508" y="170" font-size="10" class="t-sig mint-cn" style={`animation-delay:${delay(m.at, PERIOD)}`}>{m.cn}</text>
+        ))}
+        <text x="800" y="290" font-size="11"><tspan fill="var(--rec)">●</tspan> written to the capture</text>
+
+        <!-- flashes -->
+        {flashes.map((f) => (
+          <g class="fl" fill="none" stroke={toneVar(f.tone)} stroke-width="2.5" style={`animation-delay:${delay(f.at, PERIOD)}`}>
+            {(() => { const s = shapeOf(f.node); return s.poly ? <polygon points={s.poly} /> : <rect x={s.x} y={s.y} width={s.w} height={s.h} />; })()}
+          </g>
+        ))}
+
+        <!-- packets -->
+        {routes.map((r, i) => (
+          <g class={`pk pk-${r.id}`} style={`animation-delay:${delay(i * SLOT, PERIOD)}`}>
+            <rect x="-21" y="-10" width="42" height="20" rx="2" fill={toneVar(r.tone)} />
+            <text y="4" text-anchor="middle" font-size="10" fill="#000">{r.label}</text>
+          </g>
+        ))}
+      </svg>
+    </div>
+
+    <ol class="caps">
+      {routes.map((r, i) => (
+        <li style={`animation-delay:${delay(i * SLOT, PERIOD)};--tone:${toneVar(r.tone)}`}>
+          <span class="chip mono">{r.label}</span>
+          <div><h3>{r.title}</h3><p>{r.text}</p></div>
+        </li>
+      ))}
+    </ol>
+  </div>
+</section>
+
+<style is:inline set:html={css}></style>
+
+<style>
+  .scroll { overflow-x: auto; scrollbar-width: thin; }
+  .scroll .diagram { min-width: 760px; }
+  .pk { opacity: 0; }
+  .fl { opacity: 0; }
+  .mint-cn { opacity: 0; }
+  .anim.run .fl { animation: p-flash 20.4s linear infinite; }
+  .anim.run .mint-cn { animation: p-cn 20.4s linear infinite; }
+  .anim.run .pk-dns { animation: p-dns 20.4s linear infinite; }
+  .anim.run .pk-tls { animation: p-tls 20.4s linear infinite; }
+  .anim.run .pk-pin { animation: p-pin 20.4s linear infinite; }
+  .anim.run .pk-http { animation: p-http 20.4s linear infinite; }
+  .anim.run .pk-raw { animation: p-raw 20.4s linear infinite; }
+  .anim.run .pk-quic { animation: p-quic 20.4s linear infinite; }
+
+  .caps {
+    list-style: none; margin: 32px 0 0; padding: 0;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0;
+    border-left: 1px solid var(--line); border-top: 1px solid var(--line);
+  }
+  .caps li {
+    display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 14px; padding: 18px 20px 22px;
+    border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+    border-top: 2px solid var(--line);
+  }
+  .anim.run .caps li { animation: p-cap 20.4s linear infinite; }
+  .chip { align-self: start; text-align: center; padding: 4px 0; background: var(--tone); color: #000; font-size: 11px; font-weight: 600; }
+  .caps h3 { font-size: 20px; margin-bottom: 6px; }
+  .caps p { color: var(--muted); font-size: 15px; }
+  @media (max-width: 960px) { .caps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 600px) { .caps { grid-template-columns: 1fr; } }
+</style>

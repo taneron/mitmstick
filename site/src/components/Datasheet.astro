@@ -1,0 +1,33 @@
+---
+const rows: [string, string][] = [
+  ["Footprint", "One static Go binary. About 11 MB of RAM, no runtime dependencies."],
+  ["Reach", "Dashboard, proxy and DNS are firewalled to the hotspot and loopback. Never reachable over LTE or Tailscale."],
+  ["Access", "The dashboard needs a password, because the app you're investigating sits on the same Wi-Fi."],
+  ["Captures", "Timed, up to four hours, optionally limited to chosen devices. When disk runs low, the oldest sessions make room."],
+  ["Protocols", "HTTP/1.1, HTTP/2, WebSocket, DNS, raw TCP and TLS. Bodies decoded from gzip, br, zstd and deflate, JSON pretty-printed, images shown."],
+  ["Export", "HAR for Charles, Proxyman or Chrome DevTools. A ZIP of the raw dump. Copy any request as cURL."],
+  ["Privileges", "CAP_NET_ADMIN, CAP_NET_BIND_SERVICE and CAP_SYS_TIME only. Read-only filesystem except its own state directory."],
+  ["Clock", "The stick has no RTC battery, so certificates are minted with max(now, build time) and the clock is corrected from your browser until NTP syncs."],
+];
+---
+
+<section class="sec wrap" id="datasheet">
+  <div class="sec-head">
+    <span class="prompt">datasheet</span>
+    <h2>Small enough for a 4G stick.</h2>
+  </div>
+  <dl class="sheet">
+    {rows.map(([k, v]) => (
+      <div><dt class="mono">{k}</dt><dd>{v}</dd></div>
+    ))}
+  </dl>
+</section>
+
+<style>
+  .sheet { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 56px; border-top: 1px solid var(--line-2); }
+  .sheet div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 20px; padding: 18px 0; border-bottom: 1px solid var(--line); }
+  dt { color: var(--sig); font-size: 13px; padding-top: 4px; }
+  dd { margin: 0; color: var(--muted); font-size: 15.5px; max-width: 52ch; }
+  @media (max-width: 860px) { .sheet { grid-template-columns: 1fr; } }
+  @media (max-width: 480px) { .sheet div { grid-template-columns: 1fr; gap: 4px; } }
+</style>

@@ -1,0 +1,38 @@
+---
+import GitHubIcon from "./GitHubIcon.astro";
+import { REPO } from "../data/site";
+
+const links = [
+  ["#how", "How it works"],
+  ["#inside", "Inside"],
+  ["#platforms", "Platforms"],
+  ["#install", "Install"],
+];
+---
+
+<header class="nav">
+  <div class="wrap bar">
+    <a class="brand" href="/" aria-label="mitmstick home">
+      <img src="/logo.svg" alt="" width="28" height="28" />
+      <span>mitmstick</span>
+    </a>
+    <nav aria-label="Sections">
+      {links.map(([href, label]) => <a href={href}>{label}</a>)}
+    </nav>
+    <a class="gh mono" href={REPO}><GitHubIcon />GitHub</a>
+  </div>
+</header>
+
+<style>
+  .nav { position: sticky; top: 0; z-index: 10; background: rgb(0 0 0 / .86); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  .bar { display: flex; align-items: center; gap: 28px; height: 60px; }
+  .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-size: 19px; font-feature-settings: "calt" 1; }
+  .brand img { image-rendering: pixelated; }
+  nav { display: flex; gap: 22px; margin-left: auto; }
+  nav a, .gh { font: 13px/1 var(--mono); color: var(--muted); text-decoration: none; }
+  nav a:hover, .gh:hover { color: var(--text); }
+  .gh { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line-2); padding: 7px 12px; }
+  .gh :global(svg) { width: 15px; height: 15px; }
+  .gh:hover { border-color: var(--text); }
+  @media (max-width: 760px) { nav { display: none; } .gh { margin-left: auto; } }
+</style>

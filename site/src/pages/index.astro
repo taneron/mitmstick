@@ -1,0 +1,60 @@
+---
+import Layout from "../layouts/Layout.astro";
+import Nav from "../components/Nav.astro";
+import Hero from "../components/Hero.astro";
+import Steps from "../components/Steps.astro";
+import Pipeline from "../components/Pipeline.astro";
+import Datasheet from "../components/Datasheet.astro";
+import Platforms from "../components/Platforms.astro";
+import Install from "../components/Install.astro";
+import GitHubIcon from "../components/GitHubIcon.astro";
+import { REPO, OPENSTICK } from "../data/site";
+---
+
+<Layout
+  title="mitmstick: see what your phone's apps send"
+  description="A Wi-Fi hotspot on a 4G USB stick that decrypts and records HTTPS from your own phone. Raspberry Pi and OpenWrt builds coming soon."
+>
+  <Nav />
+  <main>
+    <Hero />
+    <Steps />
+    <Pipeline />
+    <Platforms />
+    <Datasheet />
+    <Install />
+  </main>
+  <footer class="foot">
+    <div class="wrap foot-in">
+      <img src="/logo.svg" alt="" width="40" height="40" />
+      <p class="ethics">
+        For phones you own, or ones you have permission to test. Reading other people's traffic without
+        their consent is illegal in most places.
+      </p>
+      <p class="links mono">
+        <a class="gh" href={REPO}><GitHubIcon />taneron/mitmstick</a>
+        <a href={OPENSTICK}>openstick-setup</a>
+        <a href="/fonts/OFL.txt">Font license</a>
+      </p>
+    </div>
+  </footer>
+</Layout>
+
+<style>
+  main { position: relative; }
+  /* The stick's halftone dither, densest top right, behind the hero only. */
+  main::before {
+    content: ""; position: absolute; top: -60px; right: 0; width: min(100vw, 1200px); height: 800px; z-index: -1; pointer-events: none;
+    background: rgb(255 255 255 / .5); opacity: .5;
+    -webkit-mask: url(/halftone.svg) right top / 1200px 800px no-repeat; mask: url(/halftone.svg) right top / 1200px 800px no-repeat;
+  }
+  .foot { margin-top: clamp(88px, 12vw, 160px); border-top: 1px solid var(--line); }
+  .foot-in { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 20px 28px; align-items: center; padding-top: 32px; padding-bottom: 40px; }
+  .foot img { image-rendering: pixelated; }
+  .ethics { color: var(--muted); font-size: 15px; max-width: 60ch; }
+  .links { display: flex; gap: 20px; font-size: 13px; }
+  .links a { color: var(--muted); }
+  .links .gh { display: inline-flex; align-items: center; gap: 7px; }
+  .links .gh :global(svg) { width: 14px; height: 14px; }
+  @media (max-width: 760px) { .foot-in { grid-template-columns: 1fr; } }
+</style>

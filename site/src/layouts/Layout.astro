@@ -1,0 +1,52 @@
+---
+import "../styles/global.css";
+
+interface Props {
+  title: string;
+  description: string;
+}
+const { title, description } = Astro.props;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta name="theme-color" content="#000000" />
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preload" href="/fonts/AlphaLyrae-Medium.woff2" as="font" type="font/woff2" crossorigin />
+  </head>
+  <body>
+    <slot />
+    <script>
+      // Run each diagram's loop only while it is on screen, and restart it from the top every time it
+      // comes back into view so the sequence always reads from the beginning.
+      const still = matchMedia("(prefers-reduced-motion: reduce)");
+      const io = new IntersectionObserver(
+        (entries) => {
+          for (const e of entries) {
+            const el = e.target as HTMLElement;
+            if (still.matches) { el.classList.remove("run"); continue; }
+            if (e.isIntersecting && !el.classList.contains("run")) {
+              void el.offsetWidth;
+              el.classList.add("run");
+            } else if (!e.isIntersecting) {
+              el.classList.remove("run");
+            }
+          }
+        },
+        { threshold: 0.2 },
+      );
+      document.querySelectorAll(".anim").forEach((el) => io.observe(el));
+      still.addEventListener("change", () => {
+        document.querySelectorAll(".anim").forEach((el) => { io.unobserve(el); io.observe(el); });
+      });
+    </script>
+  </body>
+</html>

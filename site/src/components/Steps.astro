@@ -1,0 +1,185 @@
+---
+// Four steps, each with a short looping diagram (6 s). Base styles are the final frame, so with
+// reduced motion or before the diagram is on screen every step reads as "done".
+---
+
+<section class="sec wrap" id="how">
+  <div class="sec-head">
+    <span class="prompt">how-it-works</span>
+    <h2>Four steps, about two minutes.</h2>
+    <p>Nothing is intercepted until you press Start. Every capture ends by itself, and the stick only listens on its own Wi-Fi.</p>
+  </div>
+
+  <ol class="steps">
+    <li class="step anim">
+      <svg class="diagram" viewBox="0 0 280 200" aria-hidden="true">
+        <rect class="box" x="16" y="88" width="68" height="24" rx="5" />
+        <text x="50" y="104" text-anchor="middle" font-size="10" class="t-hi">stick</text>
+        {[18, 30, 42].map((r, i) => (
+          <path class={`arc arc-${i}`} d={`M${84 + r * 0.7} ${100 - r * 0.7} A${r} ${r} 0 0 1 ${84 + r * 0.7} ${100 + r * 0.7}`}
+            fill="none" stroke="var(--sig)" stroke-width="2" />
+        ))}
+        <rect class="box" x="170" y="24" width="80" height="152" rx="12" />
+        <text x="184" y="56" font-size="10">LTE</text>
+        <rect x="208" y="49" width="3" height="7" fill="var(--faint)" /><rect x="213" y="46" width="3" height="10" fill="var(--faint)" /><rect x="218" y="43" width="3" height="13" fill="var(--faint)" />
+        <line class="strike" x1="181" y1="52" x2="224" y2="52" stroke="var(--rec)" stroke-width="2" pathLength="1" stroke-dasharray="1" />
+        <text x="184" y="80" font-size="9">Wi-Fi</text>
+        <rect class="ssid" x="179" y="88" width="64" height="20" rx="3" fill="none" stroke="var(--sig)" />
+        <text x="184" y="101" font-size="8.5" class="t-hi">mitmstick</text>
+        <path class="check" d="M231 98 l2.5 2.5 l5 -5" fill="none" stroke="var(--sig)" stroke-width="1.8" />
+        <text class="ip t-sig" x="184" y="128" font-size="9">192.168.4.23</text>
+      </svg>
+      <span class="n">1</span>
+      <h3>Join the stick's Wi-Fi</h3>
+      <p>Connect the phone to the stick's hotspot and turn mobile data off, so apps can't go around it.</p>
+    </li>
+
+    <li class="step anim">
+      <svg class="diagram" viewBox="0 0 280 200" aria-hidden="true">
+        <rect class="box" x="16" y="88" width="68" height="24" rx="5" />
+        <text x="50" y="104" text-anchor="middle" font-size="10" class="t-hi">stick</text>
+        <line class="wire dash" x1="84" y1="100" x2="170" y2="100" />
+        <g class="cert">
+          <rect x="-16" y="-11" width="32" height="22" rx="2" fill="var(--bg)" stroke="var(--sig)" />
+          <line x1="-10" y1="-4" x2="4" y2="-4" stroke="var(--sig)" />
+          <line x1="-10" y1="1" x2="0" y2="1" stroke="var(--sig)" />
+          <circle cx="8" cy="5" r="4" fill="var(--sig)" />
+        </g>
+        <rect class="box" x="170" y="24" width="80" height="152" rx="12" />
+        <text x="180" y="54" font-size="8.5">Certificate</text>
+        <text x="180" y="65" font-size="8.5">Trust Settings</text>
+        <line x1="180" y1="76" x2="240" y2="76" stroke="var(--line)" />
+        <text x="180" y="98" font-size="9" class="t-hi">mitmstick CA</text>
+        <rect class="track" x="212" y="108" width="26" height="14" rx="7" fill="var(--sig)" />
+        <circle class="knob" cx="231" cy="115" r="5.5" fill="#fff" />
+        <circle class="trusted" cx="185" cy="148" r="4" fill="var(--sig)" />
+        <text class="trusted t-sig" x="194" y="151" font-size="9">trusted</text>
+      </svg>
+      <span class="n">2</span>
+      <h3>Trust the certificate</h3>
+      <p>Open <code>mitmstick.local</code> and install the stick's own root certificate. On iPhone, also switch on full trust. The page turns green once it worked.</p>
+    </li>
+
+    <li class="step anim">
+      <svg class="diagram" viewBox="0 0 280 200" aria-hidden="true">
+        <circle cx="62" cy="100" r="42" fill="none" stroke="var(--line)" stroke-width="6" />
+        <circle class="ring" cx="62" cy="100" r="42" fill="none" stroke="var(--sig)" stroke-width="6"
+          pathLength="100" stroke-dasharray="100" transform="rotate(-90 62 100)" />
+        <circle class="rec" cx="47" cy="96" r="4" fill="var(--rec)" />
+        <text x="55" y="100" font-size="11" class="t-hi">REC</text>
+        <text x="62" y="116" text-anchor="middle" font-size="9">15 min</text>
+        <text x="126" y="44" font-size="9" fill="var(--faint)">nft table mitmstick</text>
+        {[
+          ["udp 53", "→ :9053", "t-hi"],
+          ["tcp *", "→ :9080", "t-hi"],
+          ["udp 443", "reject", "t-rec"],
+          ["ip6", "reject", "t-rec"],
+          ["old conns", "reset", "t-rec"],
+        ].map(([a, b, cls], i) => (
+          <g class={`rule rule-${i}`}>
+            <text x="126" y={70 + i * 24} font-size="10">{a}</text>
+            <text x="196" y={70 + i * 24} font-size="10" class={cls}>{b}</text>
+          </g>
+        ))}
+      </svg>
+      <span class="n">3</span>
+      <h3>Start a capture</h3>
+      <p>Pick a duration and, if you like, one device. Only now does the stick pull traffic through itself, and it stops on its own when time runs out.</p>
+    </li>
+
+    <li class="step anim">
+      <svg class="diagram" viewBox="0 0 280 200" aria-hidden="true">
+        <rect class="box" x="14" y="24" width="252" height="152" rx="4" />
+        <text x="26" y="44" font-size="9" class="t-hi">Flows</text>
+        <text x="66" y="44" font-size="9">Hosts</text>
+        <line x1="26" y1="48" x2="54" y2="48" stroke="var(--sig)" stroke-width="2" />
+        <line x1="14" y1="54" x2="266" y2="54" stroke="var(--line)" />
+        {[
+          ["POST", "var(--sig)", 120],
+          ["DNS", "var(--cyan)", 90],
+          ["GET", "var(--info)", 136],
+          ["TLS ✗", "var(--rec)", 100],
+          ["WS", "var(--warn)", 116],
+        ].map(([k, c, w], i) => (
+          <g class={`fl fl-${i}`}>
+            <text x="26" y={74 + i * 20} font-size="9" fill={c as string}>{k}</text>
+            <rect x="70" y={67 + i * 20} width={w} height="6" fill="#262626" />
+            <text x="240" y={74 + i * 20} font-size="9" text-anchor="end">{i === 3 ? "✗" : i === 1 ? "A" : "200"}</text>
+          </g>
+        ))}
+        <rect class="har" x="186" y="34" width="68" height="16" fill="none" stroke="var(--line-2)" />
+        <text x="220" y="45" font-size="8.5" text-anchor="middle" class="t-hi">Export HAR</text>
+      </svg>
+      <span class="n">4</span>
+      <h3>Read the flows</h3>
+      <p>Reopen the app. Requests, WebSocket messages and DNS lookups show up within a second or two, with decoded bodies. Export as HAR or ZIP.</p>
+    </li>
+  </ol>
+</section>
+
+<style>
+  .steps {
+    list-style: none; margin: 0; padding: 0;
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-top: 1px solid var(--line-2); border-left: 1px solid var(--line);
+  }
+  .step { padding: 20px 22px 28px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); display: grid; align-content: start; gap: 10px; }
+  .step .diagram { margin: 4px -6px 8px; width: calc(100% + 12px); }
+  .n { font: 13px/1 var(--mono); color: var(--sig); }
+  h3 { font-size: 24px; letter-spacing: -.01em; }
+  .step p { color: var(--muted); font-size: 15.5px; }
+  @media (max-width: 1020px) { .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 560px) { .steps { grid-template-columns: 1fr; } }
+
+  /* 1: join */
+  .anim.run .strike { animation: s1-strike 6s linear infinite; }
+  @keyframes s1-strike { 0%, 8% { stroke-dashoffset: 1; } 22%, 100% { stroke-dashoffset: 0; } }
+  .anim.run .arc { animation: s1-arc 1.5s ease-out infinite; }
+  .anim.run .arc-1 { animation-delay: .25s; }
+  .anim.run .arc-2 { animation-delay: .5s; }
+  @keyframes s1-arc { 0% { opacity: .15; } 30% { opacity: 1; } 100% { opacity: .15; } }
+  .anim.run .ssid { animation: s1-ssid 6s linear infinite; }
+  @keyframes s1-ssid { 0%, 38% { stroke: var(--line-2); } 42%, 100% { stroke: var(--sig); } }
+  .anim.run .check { animation: s1-check 6s linear infinite; }
+  @keyframes s1-check { 0%, 44% { opacity: 0; } 46%, 100% { opacity: 1; } }
+  .anim.run .ip { animation: s1-ip 6s steps(1) infinite; }
+  @keyframes s1-ip { 0% { opacity: 0; } 58%, 62%, 66% { opacity: 1; } 60%, 64% { opacity: 0; } 68%, 100% { opacity: 1; } }
+
+  /* 2: trust */
+  .cert { transform: translate(210px, 140px); opacity: 0; }
+  .anim.run .cert { animation: s2-cert 7s ease-in-out infinite; }
+  @keyframes s2-cert {
+    0%, 6% { transform: translate(50px, 100px); opacity: 0; }
+    10% { transform: translate(50px, 100px); opacity: 1; }
+    34% { transform: translate(210px, 100px); opacity: 1; }
+    40%, 100% { transform: translate(210px, 100px); opacity: 0; }
+  }
+  .anim.run .track { animation: s2-track 7s linear infinite; }
+  @keyframes s2-track { 0%, 52% { fill: var(--line-2); } 56%, 100% { fill: var(--sig); } }
+  .anim.run .knob { animation: s2-knob 7s ease-in-out infinite; }
+  @keyframes s2-knob { 0%, 52% { transform: translateX(-12px); } 57%, 100% { transform: translateX(0); } }
+  .anim.run .trusted { animation: s2-ok 7s linear infinite; }
+  @keyframes s2-ok { 0%, 68% { opacity: 0; } 70%, 100% { opacity: 1; } }
+
+  /* 3: capture */
+  .ring { stroke-dashoffset: 30; }
+  .anim.run .ring { animation: s3-ring 6s linear infinite; }
+  @keyframes s3-ring { 0%, 10% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 100; } }
+  .anim.run .rec { animation: blink 1s steps(1) infinite; }
+  .anim.run .rule { animation: s3-rule 6s steps(1) infinite backwards; }
+  .anim.run .rule-1 { animation-delay: .25s; }
+  .anim.run .rule-2 { animation-delay: .5s; }
+  .anim.run .rule-3 { animation-delay: .75s; }
+  .anim.run .rule-4 { animation-delay: 1s; }
+  @keyframes s3-rule { 0% { opacity: 0; } 8%, 92% { opacity: 1; } 96% { opacity: 0; } }
+
+  /* 4: flows */
+  .anim.run .fl { animation: s4-row 6s steps(1) infinite backwards; }
+  .anim.run .fl-1 { animation-delay: .45s; }
+  .anim.run .fl-2 { animation-delay: .9s; }
+  .anim.run .fl-3 { animation-delay: 1.35s; }
+  .anim.run .fl-4 { animation-delay: 1.8s; }
+  @keyframes s4-row { 0% { opacity: 0; } 10%, 92% { opacity: 1; } 96% { opacity: 0; } }
+  .anim.run .har { animation: s4-har 6s linear infinite; }
+  @keyframes s4-har { 0%, 60% { stroke: var(--line-2); } 64%, 80% { stroke: var(--sig); } 84%, 100% { stroke: var(--line-2); } }
+</style>
